@@ -5,21 +5,26 @@
   const TABS = [
     { id: 'ships', label: 'Hull geometry', type: 'ship', mount: body => mountShapes(body, 'ship') },
     { id: 'objects', label: 'Objects', type: 'object', mount: body => mountShapes(body, 'object') },
-    { id: 'maps', label: 'Maps', type: 'map', mount: body => STS.ui.mapBuilder(body, store.map, open) },
-    { id: 'loadout', label: 'Ship loadout', type: 'loadout', mount: body => STS.ui.loadoutBuilder(body, store, open) },
-    { id: 'scenario', label: 'Scenario', type: 'scenario', mount: body => STS.ui.scenarioTab(body, store.scenario, open, () => store.map.doc, () => store.loadout.doc) },
+    { id: 'loadout', label: 'Ship loadout', type: 'loadout', mount: body => STS.ui.loadoutTab(body, store, open) },
+    { id: 'scenario', label: 'Scenario', type: 'scenario', mount: body => STS.ui.scenarioTab(body, store.scenario, open, () => store.loadout.doc) },
     { id: 'roles', label: 'Roles', type: 'role', mount: body => STS.ui.roleBuilder(body, store.role) },
-    { id: 'projectiles', label: 'Projectiles' },
+    { id: 'projectiles', label: 'Projectiles', mount: body => STS.ui.projectileTab(body) },
     { id: 'other', label: 'Other' }
   ];
-  const store = { ship: {}, object: {}, map: {}, scenario: {}, loadout: {}, role: {} };            // the work survives leaving the screen, until the page is reloaded
+  const store = { ship: {}, object: {}, scenario: {}, loadout: {}, role: {} };            // the work survives leaving the screen, until the page is reloaded
   let doc = null, selected = null, history = [], cleanup = null, symmetry = false;
   /** A loaded file opens on its own tab; what was there can be undone. */
   function open(next) {                     // -> why it cannot be opened, or nothing
+    if (next.type === 'map') {              // maps are edited on the Scenario tab; a scenario that is there keeps its ships
+      STS.ui.openMap(store.scenario, next);
+      return STS.navigate('/constructor/scenario');
+    }
+    if (next.type === 'preset') return 'Pre-equipped ship files cannot be opened yet.';
     const tab = TABS.find(t => t.type === next.type);
     if (!tab.mount) return 'The ' + tab.label + ' tab is not available yet.';
     const s = store[next.type];
     s.history = (s.history || []).concat(s.doc ? [JSON.stringify(s.doc)] : []); s.doc = next; s.selected = null;
+    if (next.type === 'loadout') s.tab = 'create';
     STS.navigate('/constructor/' + tab.id);
   }
 

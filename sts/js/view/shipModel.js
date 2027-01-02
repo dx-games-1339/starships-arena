@@ -1,5 +1,5 @@
-/* Ship models (view data, no three.js). Ported unchanged from the reference arena (scaling_arena_v11, "Craft Generation" formulas 1 and 2),
-   which has authority over the older generator of step 5. A craft is a set of cuboid sections plus a thruster; the generator is deterministic
+/* Ship models (view data, no three.js). Ported unchanged from the reference arena (scaling_arena_v12, "Craft Generation" formulas 1 and 2),
+   which has authority over the older generator. A craft is a set of cuboid sections plus a thruster; the generator is deterministic
    from its seed, and the result is scaled so the craft's bounding diagonal equals its class diameter (STS.data.view.classes.od).
    Ship frame: +Z is the nose, +Y is up, X is the beam; the origin is the centre of the footprint at the ship's lowest point.
    STS.shipModel.shipSpec(hullId) -> { boxes: [{ c, h }], thr: { c, h, trail }, cy, radius, length, width, height, diameter, ... } (map units). */
@@ -332,13 +332,13 @@ const CFG0 = {
 
   // ---- scaling to a class diameter, as the reference's makeSpec (ship frame: +Z nose, +Y up, X = -z of the generator) ----
   const cache = {};
-  function makeSpec(formula, cls, N, seed) {
+  function makeSpec(formula, cls, N, seed, scale = 1) {
     const OD = STS.data.view.classes.od, base = hashSeed(seed);
     for (let a = 0; a < 80; a++) {
       const used = (base + a * 7919) >>> 0, R = generateCraft(3, N, used, formula);
       if (!R.ok) continue;
       const all = R.sections.concat([R.thruster]), bb = worldBounds(all);
-      const k = OD[cls] / Math.hypot(bb.x1 - bb.x0, bb.y1 - bb.y0, bb.z1 - bb.z0);          // uniform rescale to the class diameter
+      const k = OD[cls] * scale / Math.hypot(bb.x1 - bb.x0, bb.y1 - bb.y0, bb.z1 - bb.z0);          // uniform rescale to the class diameter
       const sc = q => { for (const key of ['x', 'y', 'z', 'length', 'height', 'width']) q[key] *= k; };
       R.sections.forEach(sc); sc(R.thruster);
       const b2 = worldBounds(R.sections.concat([R.thruster])), cx = (b2.x0 + b2.x1) / 2, cz = (b2.z0 + b2.z1) / 2, y0 = b2.y0;
@@ -351,7 +351,7 @@ const CFG0 = {
         Rb = Math.max(Rb, Math.hypot(p.x, p.y - cy, p.z));
         for (const o of ['x', 'y', 'z']) { lo[o] = Math.min(lo[o], p[o]); hi[o] = Math.max(hi[o], p[o]); }
       }
-      return { boxes, thr, cy, radius: Rb, length: hi.z - lo.z, width: hi.x - lo.x, height: hi.y - lo.y, diameter: OD[cls], seedUsed: used, attempts: a + 1 };
+      return { boxes, thr, cy, radius: Rb, length: hi.z - lo.z, width: hi.x - lo.x, height: hi.y - lo.y, diameter: OD[cls] * scale, seedUsed: used, attempts: a + 1 };
     }
     return null;
   }
@@ -378,13 +378,19 @@ const CFG0 = {
     return { boxes, thr, cy, radius, length: (hi[2] - lo[2]) * k, width: (hi[0] - lo[0]) * k, height: (hi[1] - lo[1]) * k, diameter: OD[cls] };
   }
 
-  /** Model of a hull (cached). Hull data: model { formula 1|2, cls 0..4, N cuboids, seed }. */
+  /** Model of a hull (cached). Hull data: model { formula 1|2, cls 0..4, seed }, with cuboids (count) and modelScale (size multiplier) beside it. */
   function shipSpec(hullId) {
     if (cache[hullId]) return cache[hullId];
-    const m = STS.data.hulls[hullId].model, spec = m.blocks ? fromBlocks(m.blocks, m.cls) : makeSpec(m.formula, m.cls, m.N, m.seed);
+    return (cache[hullId] = build(hullId));
+  }
+  /** The model of a hull with another seed, not cached; the same size settings. A hull made of blocks has no seed and keeps its model. */
+  const seededSpec = (hullId, seed) => build(hullId, seed);
+  function build(hullId, seed) {
+    const q = STS.data.hulls[hullId], m = q.model, N = q.cuboids ?? m.N;
+    const spec = m.blocks ? fromBlocks(m.blocks, m.cls) : makeSpec(m.formula, m.cls, N, seed ?? m.seed, q.modelScale ?? 1);
     if (!spec) throw new Error('Could not generate a model for ' + hullId);
-    return (cache[hullId] = Object.assign({ id: hullId, formula: m.formula, cls: m.cls, className: STS.data.view.classes.names[m.cls], N: m.N }, spec));
+    return Object.assign({ id: hullId, formula: m.formula, cls: m.cls, className: STS.data.view.classes.names[m.cls], N }, spec);
   }
 
-  STS.shipModel = { fromBlocks, shipSpec, makeSpec, generateCraft, worldBounds, hashSeed };
+  STS.shipModel = { fromBlocks, shipSpec, seededSpec, makeSpec, generateCraft, worldBounds, hashSeed };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

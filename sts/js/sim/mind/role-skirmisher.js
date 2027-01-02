@@ -1,18 +1,33 @@
-/* Skirmisher (plan step S34; spec Appendix B to E; demo standoffOf, preferredRangeOf): fights from its standoff distance.
+/* Skirmisher: fights from its standoff distance.
    Also needs role-frontline.js, which registers the inputs the two roles share. Pure. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, mind = STS.mind, dist = mind.dist;
   const hasStandoff = craft => mind.data().roleParams.some(p => p.k === 'standoffFraction' && craft.config.role in p.byRole);
 
-  /** The role's share of the shortest maximum range among the mounted weapons, so that every weapon bears. Converters are not weapons.
+  /** A share of the longest maximum range among the mounted weapons; never of the shortest. Converters are not weapons.
       A craft without a weapon takes the share of its preferred range, so that it still has a distance to keep. */
-  function standoffOf(craft) {
-    const ranges = craft.weapons.map(w => STS.data.weapons[w.type].maxRange);
-    return mind.num(craft, 'p:standoffFraction') * (ranges.length ? Math.min(...ranges) : craft.mind.settings.preferredRange);
+  function shareOfRange(craft, key) {
+    const ranges = craft.weapons.map(w => STS.rules.weaponDef(w).maxRange);
+    return mind.num(craft, 'p:' + key) * (ranges.length ? Math.max(...ranges) : craft.mind.settings.preferredRange);
   }
-  /** The range an attack order carries, read when the order is given: the standoff distance for a role that has one, else the preferred range. */
-  const taskRange = craft => hasStandoff(craft) ? standoffOf(craft) : craft.mind.settings.preferredRange;
+  /** The distance the role keeps. */
+  const standoffOf = craft => shareOfRange(craft, 'standoffFraction');
+  /** The range an attack order carries, read when the order is given: "Fire range fraction" of the longest weapon range for a role that
+      has it, else the standoff distance for a role that has one, else the preferred range. */
+  const hasFireRange = craft => mind.data().roleParams.some(p => p.k === 'fireRangeFraction' && craft.config.role in p.byRole);
+  const taskRange = craft => hasFireRange(craft) ? shareOfRange(craft, 'fireRangeFraction')
+    : hasStandoff(craft) ? standoffOf(craft) : craft.mind.settings.preferredRange;
+
+  /** Hold long range: keep the role's share of the longest maximum range among the mounted weapons from the enemy inside the
+      evaluation radius that the task's candidate factors score highest. A craft without a weapon takes the share of its preferred range. */
+  function planKeepDistance(task, ctx, world) {
+    const distance = standoffOf(world.byId.get(ctx.craft.id));
+    const { items, best } = mind.scoreChoices(task.action.candidateFactors, ctx, ctx.enemies, mind.data().actionOwners[task.id] || task.id);
+    return { kind: 'candidates', items, bestId: best && best.id, score: best ? best.score : 0, instant: false, vetoed: !best,
+      payload: best ? { kind: 'keepDistance', targetId: best.id, distance } : null };
+  }
+  mind.registerPlanners({ keepDistanceFromNearestEnemy: { component: 'hull', plan: planKeepDistance } });
 
   const number = read => ({ type: 'number', read });
   /** The smallest of of(enemy), in standoff distances of the thinking craft; null without an enemy. */

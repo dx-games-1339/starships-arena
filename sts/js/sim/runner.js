@@ -1,4 +1,4 @@
-/* The headless balancing runner (step 15). Plays whole battles with no screen and counts what happened, so the economy and the rules can be tuned with numbers.
+/* The headless balancing runner. Plays whole battles with no screen and counts what happened, so the economy and the rules can be tuned with numbers.
    Pure and seeded (no DOM, no three.js, no Math.random, no Date; a test stubs both to throw during a run). The Node command line is tools/balance.js.
    Loaded after observe.js. It builds battles through the same code the game uses (STS.ai, STS.deploy.buildBattle) and runs them with
    STS.sim.createWorld(battle, seed, { autonomy: true }) + STS.sim.step, draining the event queue every tick and deciding the result with STS.sim.outcome.
@@ -16,7 +16,7 @@
                teams: [{ player, craft, cost, alive, armed, destroyed, valueLeft, shots, hits, byHull: { <hull>: { start, alive } },
                          shieldHits { deflected, penetrated, bypass }, hullHits, reactorHits, outcomes { damaged, disabled, destroyed, reactor_bloom } }],
                counts: { explosions, blooms } }
-   Also (plan step S48): cycles { total, noGoal, noTask, byGoal: { <goal>: { won, wasted } } }, hits { deflected, hull, reactor, damaged, disabled, destroyed,
+   Also: cycles { total, noGoal, noTask, byGoal: { <goal>: { won, wasted } } }, hits { deflected, hull, reactor, damaged, disabled, destroyed,
    reactor_bloom }, crafts [{ team, hull, role, condition, offline (ever) }], delivered [energy given by each team's converters]. report(results) totals them.
    teams[t].shots / hits are the shots that team fired and how many of them were on target; shieldHits, hullHits, reactorHits and outcomes are what happened to that team's craft. */
 (function (root) {
@@ -45,6 +45,21 @@
     return STS.deploy.buildBattle(match, map, { stage: 'done', ready: { p1: true, p2: true }, rosters: r, placements });
   }
 
+  /** Adds what is left at the end of a battle to the team rows, over every craft, carried ones included. alive, armed, valueLeft and the
+      hull counts follow the victory rule (sim.survivors); destroyed counts wrecks. A carried craft that is neither (held by an enemy, or locked
+      in a damaged carrier) is in none of them. value: Map craftId -> cost. Returns every craft in battle order. */
+  function countCraft(world, teams, value) {
+    const every = world.crafts.concat(world.aboard).sort((a, b) => a.order - b.order), alive = new Set(sim().survivors(world));
+    for (const c of every) {
+      const t = teams[c.team];
+      if (c.condition === 'destroyed') { t.destroyed++; continue; }
+      if (!alive.has(c)) continue;
+      t.alive++; t.valueLeft += value.get(c.id); t.byHull[c.hull].alive++;
+      if (c.systems.weapons && c.weapons.length) t.armed++;
+    }
+    return every;
+  }
+
   /** Play one battle to its end (or to maxSeconds of simulated time). Always autonomous; the event queue is drained every tick. */
   function runBattle(battle, seed, opts) {
     const maxSeconds = opts && opts.maxSeconds > 0 ? opts.maxSeconds : DEFAULT_MAX_SECONDS;
@@ -60,7 +75,7 @@
       (t.byHull[c.hull] = t.byHull[c.hull] || { start: 0, alive: 0 }).start++;
     }
     const counts = { explosions: 0, blooms: 0 };
-    // S48 measurements. A thinking cycle is the first decision of a craft in a tick; further decisions of the same cycle are not counted.
+    // Measurements. A thinking cycle is the first decision of a craft in a tick; further decisions of the same cycle are not counted.
     const cycles = { total: 0, noGoal: 0, noTask: 0, byGoal: {} }, lastCycle = new Map(), offline = new Set();
     const hits = { deflected: 0, hull: 0, reactor: 0, damaged: 0, disabled: 0, destroyed: 0, reactor_bloom: 0 };
     const teamOf = id => { const c = world.byId.get(id); return c ? c.team : -1; };
@@ -91,16 +106,11 @@
       out = sim().outcome(world);
       if (out) break;
     }
-    for (const c of world.crafts) {
-      const t = teams[c.team];
-      if (c.condition === 'destroyed') { t.destroyed++; continue; }
-      t.alive++; t.valueLeft += value.get(c.id); t.byHull[c.hull].alive++;
-      if (c.systems.weapons && c.weapons.length) t.armed++;
-    }
+    const everyCraft = countCraft(world, teams, value);
     return {
       seed: seed >>> 0, mapId: battle.mapId, winner: out ? out.winner : null, reason: out ? out.reason : 'timeout',
       time: world.tick * world.dt, ticks: world.tick, teams, counts, cycles, hits,
-      crafts: world.crafts.map(c => ({ team: c.team, hull: c.hull, role: c.config.role, condition: c.condition, offline: offline.has(c.id) })),
+      crafts: everyCraft.map(c => ({ team: c.team, hull: c.hull, role: c.config.role, condition: c.condition, offline: offline.has(c.id) })),
       delivered: battle.players.map((_, t) => (world.delivered && world.delivered[t]) || 0)
     };
   }
@@ -226,7 +236,7 @@
     return out;
   }
 
-  /** The S48 measurements over a list of results. Shares are 0..1 (0 when there is nothing to divide by).
+  /** The measurements over a list of results. Shares are 0..1 (0 when there is nothing to divide by).
       byHull / byRole: per starting craft, the share ending in each condition, the share ever offline and `score`, the mean result of the craft's team (win 1, draw 0.5). */
   function report(results) {
     const share = (a, b) => b ? a / b : 0, add = (into, from) => { for (const k of Object.keys(from)) into[k] = (into[k] || 0) + from[k]; };
@@ -262,5 +272,5 @@
     };
   }
 
-  STS.runner = { report, runBattle, makeBattle, batch, summarize, analyse, wilson, mixSeed, parseFleet, describeFleet, rosterCost, DEFAULT_MAX_SECONDS };
+  STS.runner = { report, runBattle, countCraft, makeBattle, batch, summarize, analyse, wilson, mixSeed, parseFleet, describeFleet, rosterCost, DEFAULT_MAX_SECONDS };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

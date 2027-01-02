@@ -1,16 +1,18 @@
-/* Effect maths (step 11): the pure, three.js-free part of the combat effects, ported from the reference arena (scaling_arena_v12). No DOM, no THREE,
+/* Effect maths: the pure, three.js-free part of the combat effects, ported from the reference arena (scaling_arena_v12). No DOM, no THREE,
    so it runs in Node and is tested there. Vectors are plain { x, y, z } objects in the ship frame (+Z nose, +Y up) unless said otherwise.
      kappa(dist, particle)          the effect scale at a camera distance (reference kFormula): effects (Kat) and particles / smoke (Kp)
+     shotKappa(dist, particle, wp, set)   the same for a shot, with the projectile's and the preview's own K and K max
      profDist / motionPlan / motOf  the particle speed profile (reference 2693-2716): distance flown after t seconds, and the plan for a target distance
-     shieldMul / shieldRadius       shield sphere radius by craft size (reference shieldMul / shieldR)
+     shieldRadius                   shield sphere radius (view.shield.radius x the craft radius)
      ringFactor(result, power)      how far a shield ring runs towards the equator (0 = no ring, 1 = the equator): absorbed hits show no ring below
                                     ringNone, ringMid below ringFull, else the equator; penetrations always ringPen
      rayBoxes(boxes, o, d)          a ray through the hull cuboids (reference shipRay): entry and exit points, faces and boxes, or null
      raySphere(o, d, c, r)          distance along the ray to the front of a sphere, or null
      faceCap(...)                   the largest mark that fits on a face (reference faceCap)
-     weaponKey(type)                the weaponFx entry of a weapon type
+     weaponKey(type)                the projectile id of a weapon type
+     weaponLook(type, projectile)   what outlasts a shot: core, light, scorch, holes, rock flash (from the projectile) and the weapon's K limits
      effectFor(ev)                  what an event looks like: the mapping from simulation events to effect descriptors (nothing is drawn here)
-   Step 12 (destruction, pure): sstep / eOut, bloomPhases / bloomState / explosionBall (the Reactor Bloom clock), blastLight, ringState / zoneRing (shock rings),
+   Destruction (pure): sstep / eOut, bloomPhases / bloomState / explosionBall (the Reactor Bloom clock), blastLight, ringState / zoneRing (shock rings),
      wreckHeat / planWreck / flyerDist / flyerPlan (wreckage and flying pieces), lensRadius / lensStrength (the distortion spheres), shipRayWorld (a world ray in a craft's frame) */
 (function (root) {
   'use strict';
@@ -19,7 +21,8 @@
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
   // ---------------------------------------------------------------- kappa (reference 2830-2865)
-  /** The effect scale at distance `dist` from the camera. particle = false: effects (halos, cores, ribbons, flashes); true: particles and smoke.
+  /** The effect scale at distance `dist` from the camera. particle = false: effects (halos, cores, ribbons, flashes); true: the size of particles and smoke.
+      How far and fast particles travel is an effect: it takes particle = false.
       cap > 0 limits the result (a weapon's kMax). auto = false: the fixed value. */
   function kappa(dist, particle, cap, cfg) {
     const K = cfg || STS.data.view.kappa;
@@ -28,8 +31,26 @@
     const k = K.auto ? clamp(Math.pow(Math.max(K.minDist || 5, dist) / Math.max(1e-3, ref), pw), lo, hi) : Math.max(0.01, K.fixed);
     return cap > 0 ? Math.min(k, cap) : k;
   }
+  /** kappa for what a shot shows. wp: the projectile's look (kOverride, kMax) or nothing. set: { k, max } of this scale, 0 = not set
+      (the preview's Fire tab). A set value comes before the projectile's; a set max also replaces the global maximum, so it can raise it. */
+  function shotKappa(dist, particle, wp, set) {
+    const fixed = (set && set.k) || (wp && wp.kOverride) || 0;
+    if (fixed > 0) return fixed;
+    if (set && set.max > 0) return kappa(dist, particle, 0, Object.assign({}, STS.data.view.kappa, particle ? { maxP: set.max } : { max: set.max }));
+    return kappa(dist, particle, wp ? wp.kMax : 0);
+  }
   /** Reference Lview: the width of the reference view at distance d (limits the length of a projectile ribbon). */
   const viewWidth = d => 2 * Math.max(5, d) * Math.tan(45 * Math.PI / 360) * (16 / 9);
+
+  /** The speed a shot is seen to fly over `dist`: the projectile's own, changed so that the flight stays within minFlight..maxFlight
+      seconds, but never outside the projectile's speedMin..speedMax (0 = no limit). The simulation does not know it. */
+  function visualSpeed(look, dist) {
+    const P = STS.data.rules.projectile, base = Math.max(1, look.speed), t = dist / base;
+    let v = t < P.minFlight ? dist / P.minFlight : t > P.maxFlight ? dist / P.maxFlight : base;
+    if (look.speedMin > 0) v = Math.max(v, look.speedMin);
+    if (look.speedMax > 0) v = Math.min(v, look.speedMax);
+    return Math.max(1, v);
+  }
 
   // ---------------------------------------------------------------- particle speed profile (reference 2693-2716)
   /** Distance flown after t seconds. A puff keeps v0 for the first t1 seconds, then eases to the speed vT so it arrives at the target distance at time T;
@@ -50,15 +71,10 @@
   function motionPlan(v0, D, m) { const T = motG(m) * D / v0; return { T, mo: { t1: m.h * D / v0, vT: m.f * v0, acc: m.a * v0, cap: m.cap * v0 } }; }
 
   // ---------------------------------------------------------------- shields (reference 2961-2966)
-  /** Shield radius as a multiple of the craft radius, by class diameter: radSmallMul at radSmallSize and below, radMidMul at radMidSize, radBigMul at radBigSize and above. */
-  function shieldMul(sz, SH) {
-    SH = SH || STS.data.view.shield;
-    if (sz <= SH.radSmallSize) return SH.radSmallMul;
-    if (sz >= SH.radBigSize) return SH.radBigMul;
-    if (sz <= SH.radMidSize) return SH.radSmallMul + (SH.radMidMul - SH.radSmallMul) * (sz - SH.radSmallSize) / Math.max(1e-6, SH.radMidSize - SH.radSmallSize);
-    return SH.radMidMul + (SH.radBigMul - SH.radMidMul) * (sz - SH.radMidSize) / Math.max(1e-6, SH.radBigSize - SH.radMidSize);
-  }
-  const shieldRadius = (OD, Rb, SH) => shieldMul(OD, SH) * Rb;
+  /** Radius of a craft's shield sphere: the same multiple of the craft (model) radius on every craft. */
+  const shieldRadius = (Rb, SH) => (SH || STS.data.view.shield).radius * Rb;
+  /** Breathing of a shield's opacity, -1 to 1, at `phase` radians. The cube of a sine: the same peaks, but most of the time near the average. */
+  const shieldBreath = phase => Math.pow(Math.sin(phase), 3);
   /** Part of the way from the hit to the equator that a shield ring travels (0 = no ring). result: 'deflected' | 'penetrated' | 'bypass' (a bypass shows nothing). */
   function ringFactor(result, power, SH) {
     SH = SH || STS.data.view.shield;
@@ -118,11 +134,11 @@
   const flightFraction = (t, firedAt, arrivesAt) => (arrivesAt > firedAt ? (t - firedAt) / (arrivesAt - firedAt) : 1);
 
 
-  // ---------------------------------------------------------------- step 12: destruction (reference 3958-4124, 4944-5243, 5529-5695)
+  // ---------------------------------------------------------------- Destruction (reference 3958-4124, 4944-5243, 5529-5695)
   const sstep = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
   const eOut = k => 1 - Math.pow(1 - clamp(k, 0, 1), 3);
 
-  /** The three phases of a Reactor Bloom scaled so that they add up to the fuse (the data has 8 + 4 + 1.5 = 13.5 s = rules.reactorBloom.fuse, scale 1).
+  /** The three phases of a Reactor Bloom scaled so that they add up to the fuse (the data has 25 + 11 + 4 = 40 s = rules.reactorBloom.fuse, scale 1).
       active = the simulation's rules.reactorBloom.active: the moment the reactor consumes the craft (elimination); the phase after it (consume + charge) is split by the data's ratio.
       Without `active` all three are scaled by the same factor. */
   function bloomPhases(fuse, B, active) {
@@ -135,7 +151,7 @@
       (begins when the build-up is done, which is when the simulation eliminates the craft), hull = how much of the hull is left (1 solid, 0 gone), hold = seconds the formed ball has held, ballR its radius (craft radius Rb,
       su = Rb / refShip), ballA its opacity, exploding = the fuse is over. */
   function bloomState(t, P, B, Rb, su) {
-    const k = clamp(t / P.bloom, 0, 1), L = B.start + (1 - B.start) * Math.pow(k, 1.5), C = clamp((t - P.bloom) / P.consume, 0, 1);
+    const k = clamp(t / (P.bloom || 1e-9), 0, 1), L = B.start + (1 - B.start) * Math.pow(k, 1.5), C = clamp((t - P.bloom) / (P.consume || 1e-9), 0, 1);
     const hull = Math.pow(1 - sstep(0, 1, Math.min(1, C / B.hullGone)), 1.6), hold = Math.max(0, Math.min(t, P.total) - P.bloom - P.consume);
     const ballR = B.ballSize * Rb * (0.8 * C + 0.2 * sstep(0, 1, C)) + B.ballGrow * su * hold * sstep(0, 2, hold);
     return { k, L, C, hull, hold, ballR, ballA: sstep(0.1, 0.7, C), exploding: t >= P.total };
@@ -224,16 +240,95 @@
     return { o: rot({ x: o.x - pos.x, y: o.y - pos.y, z: o.z - pos.z }), d: rot(d) };
   }
 
+  // ---------------------------------------------------------------- danger zone highlight (reference scaling_arena_.html, stepDangerViz)
+  /** A flat disc and a ring at each of the two blast radii: small zone strong, large zone soft. */
+  const DANGER_VIZ = Object.freeze({ circle: 96, disc: 64, order: 5,
+    zones: Object.freeze([Object.freeze({ key: 'small', ring: 0.9, fill: 0.14 }), Object.freeze({ key: 'large', ring: 0.5, fill: 0.06 })]) });
+  /** Which point a craft's zones are drawn around: 'hull', 'ball' (a Reactor Bloom keeps them on its light ball until the blast) or
+      null for none. drawn: the craft is on screen; dissolving: a bloom is disintegrating it; destroyed: as drawn. */
+  const dangerZoneCentre = ({ drawn, dissolving, destroyed, blooming }) => (dissolving || (!blooming && (!drawn || destroyed)) ? null : blooming ? 'ball' : 'hull');
+
+  // ---------------------------------------------------------------- Tactical info ray
+  /** Height above the ship (u), and the least opacity of the ray and of its far end, so that the tip its texts stand on is seen. */
+  const TACTICAL_RAY = Object.freeze({ up: 450, minOpacity: 0.35, tipAlpha: 0.35 });
+  /** The world point at the upper end of an identification ray of height `up` that starts at `pos`, seen from `camPos`;
+      camUp = the camera's up axis in the world. The same as the ray's vertex shader (shipFx.js): beyond 3000 u the ray grows
+      with the distance, and looking steeply down it leans towards screen-up. */
+  function rayTip(pos, camPos, camUp, up) {
+    const flat = Math.hypot(camUp.x, camUp.z), t = clamp((flat - 0.87) / (0.99 - 0.87), 0, 1), lean = t * t * (3 - 2 * t);
+    const k = Math.max(flat, 1e-4), x = camUp.x / k * lean, y = 1 - lean, z = camUp.z / k * lean, n = Math.hypot(x, y, z);
+    const len = up * Math.max(1, Math.hypot(camPos.x - pos.x, camPos.y - pos.y, camPos.z - pos.z) / 3000);
+    return { x: pos.x + x / n * len, y: pos.y + y / n * len, z: pos.z + z / n * len };
+  }
+
+  // ---------------------------------------------------------------- the end of a free flight (a miss, or a shot that overpenetrated)
+  /** The share of the maximum range one shot flies on while it fades out: between the projectile's passMin and passMax (percent),
+      by a roll in [0, 1). look = weaponLook's result; without one, the format's defaults. */
+  const fadeShare = (roll, look) => {
+    const of = key => (look && look[key] !== undefined ? look[key] : STS.projectileFormat.PROPERTIES.find(r => r.key === key).def) / 100;
+    const a = of('passMin'), b = of('passMax');
+    return Math.min(a, b) + clamp(roll, 0, 1) * Math.abs(b - a);
+  };
+  /** Distances from the muzzle: the shot is at full strength up to `from` and gone at `to`. `passed` = where an overpenetrating shot
+      went through its target: one that hit beyond the maximum range starts to fade there. `share` = this shot's fadeShare. */
+  const freeFlight = (maxRange, share, passed = 0) => { const from = Math.max(maxRange, passed); return { from, to: from + share * maxRange }; };
+  /** Opacity share (1 to 0) of a free-flying shot that has flown `dist`. */
+  const rangeFade = (dist, flight) => clamp((flight.to - dist) / (flight.to - flight.from), 0, 1);
+
+  // ---------------------------------------------------------------- missed shots (reference pickCollateralMiss)
+  /** Does the segment (o, unit d, length L) touch the target? t = { pos, yaw, cy, boxes (craft frame), shieldR (0 = no shield up) }. */
+  function touchesTarget(o, d, L, t) {
+    if (t.shieldR > 0) {
+      const x = t.pos.x - o.x, y = t.pos.y + t.cy - o.y, z = t.pos.z - o.z, u = clamp(x * d.x + y * d.y + z * d.z, 0, L);
+      if (Math.hypot(x - d.x * u, y - d.y * u, z - d.z * u) <= t.shieldR) return true;
+    }
+    const r = shipRayWorld(t.pos, t.yaw, o, d), hit = rayBoxes(t.boxes, r.o, r.d);
+    return !!hit && hit.tIn < L;
+  }
+  /** Cast `rays` rays in a cone of half-angle `spreadDeg` round the unit vector `axis`. blocked(d) drops a ray, score(d) counts what it crosses.
+      Returns { dir, count } of the best ray (ties at random), or null when rays is 0 or every ray is blocked. */
+  function pickMissRay({ axis, rays, spreadDeg, blocked, score, rand }) {
+    const N = Math.min(256, Math.round(rays || 0)); if (N < 1) return null;
+    const norm = v => { const l = Math.hypot(v.x, v.y, v.z) || 1; return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+    const cross = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+    const e1 = norm(cross(axis, Math.abs(axis.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 })), e2 = cross(axis, e1);
+    const spread = clamp(spreadDeg || 0, 0.1, 89) * Math.PI / 180, phase = rand() * 2 * Math.PI;
+    let best = -1, pool = [];
+    for (let i = 0; i < N; i++) {
+      const th = spread * Math.sqrt((i + 0.5) / N), ph = phase + i * 2.39996;           // golden angle: the rays cover the cone evenly
+      const c = Math.cos(th), a = Math.sin(th) * Math.cos(ph), b = Math.sin(th) * Math.sin(ph);
+      const d = norm({ x: axis.x * c + e1.x * a + e2.x * b, y: axis.y * c + e1.y * a + e2.y * b, z: axis.z * c + e1.z * a + e2.z * b });
+      if (blocked(d)) continue;
+      const n = score(d);
+      if (n > best) { best = n; pool = [d]; } else if (n === best) pool.push(d);
+    }
+    return pool.length ? { dir: pool[Math.floor(rand() * pool.length)], count: best } : null;
+  }
+
   // ---------------------------------------------------------------- events to effects
   const weaponKey = type => { const w = STS.data.weapons[type]; return (w && w.look) || 'small_cannon'; };
+  const weaponProjectile = type => STS.projectiles.get(weaponKey(type)) || STS.projectiles.get('small_cannon');
+  // The flash on a small or medium rock, when a projectile has no contact halo of its own.
+  const ROCK_FLASH = { size: 6.8, sizeFrom: 1 / 3.4 };
+  /** What outlasts a shot, read from its projectile (the weapon's own when none is given): the fixed properties, and per surface (entry = contact phase, exit) the first
+      heating effect (null without one: no scorch) and hole effect (else the standard one: the damage ray is always there). rockFlash = the first contact halo. K override and K max are the projectile's. */
+  function weaponLook(type, projectile) {
+    const F = STS.projectileFormat, p = projectile || weaponProjectile(type) || {}, phases = p.phases || {};
+    const out = {};
+    for (const row of F.PROPERTIES) out[row.key] = p[row.key] === undefined ? row.def : p[row.key];
+    const first = (phase, kind) => (phases[phase] || []).find(e => e.type === kind);
+    const surface = phase => ({ heat: first(phase, 'heat') || null, hole: first(phase, 'hole') || F.effect('hole', phase) });
+    out.entry = surface('contact'); out.exit = surface('exit'); out.rockFlash = first('contact', 'halo') || ROCK_FLASH;
+    return out;
+  }
   /** What an event looks like. Returns null for events with no effect. Pure: nothing is drawn.
       ShotFired       a projectile with launch fx; a miss that is a huge miss flies wide of the craft (the simulation's own miss point)
       ProjectileRedirected   the shot restarts from where it is and ends at the new miss point
       ProjectileArrived      the shot has reached its end (a miss flies on a little; a hit waits for its shield and hull events)
       ShieldHit       absorbed: a flash (and a ring by the weapon's power) at the sphere, the shot ends there; penetrated: the shot goes on, with the penetration flashes;
                       bypass (depleted shield): nothing on the sphere, the shot goes on
-      ComponentHit    entry fx where the shot enters the hull and exit fx where it leaves (also with outcome null: a craft already burning), hull or reactor;
-                      step 12: scorch and heat marks at both points (not for a craft that is destroyed by the hit), glowing holes with smoke when the hit leaves the craft Damaged or
+      ComponentHit    entry fx where the shot enters the hull, hull or reactor (also with outcome null: a craft already burning). A shot that overpenetrates
+                      (ev.penetrates) also gets exit fx where it leaves and flies on; otherwise it stops inside. Scorch and heat marks at those points (not for a craft that is destroyed by the hit), glowing holes with smoke when the hit leaves the craft Damaged or
                       Disabled (hull), the blue ray of the shot that starts a Reactor Bloom (the damage ray in blue)
       ConditionChanged  the craft's drawn condition (grey hull for Damaged / Disabled, the bloom for `bloom`, the blast for `destroyed`: see CraftExploded); bloom -> destroyed with
                       cause 'consumed' is the reactor eliminating the craft (its hull dissolves into the ball, no blast)
@@ -242,13 +337,16 @@
   function effectFor(ev) {
     switch (ev.type) {
       case 'ShotFired': return { kind: 'shot', id: ev.projectileId, weapon: weaponKey(ev.weaponType), hit: !!ev.hit, wide: !!ev.hugeMiss };
+      case 'ChargeStarted': return { kind: 'charge', weapon: weaponKey(ev.weaponType) };
+      case 'ChargeCancelled': return { kind: 'chargeEnd' };
+      case 'CraftStored': return { kind: 'stored', craftId: ev.craftId, carrierId: ev.carrierId };
       case 'ProjectileRedirected': return { kind: 'redirect', id: ev.projectileId };
       case 'ProjectileArrived': return { kind: 'arrive', id: ev.projectileId, hit: !!ev.hit };
       case 'ShieldHit': {
         const mode = ev.result === 'deflected' ? 'absorb' : ev.result === 'penetrated' ? 'pen' : 'none';
-        return { kind: 'shield', id: ev.projectileId, targetId: ev.targetId, mode, weapon: weaponKey(ev.weaponType), result: ev.result, depleted: !!ev.depleted, integrity: ev.integrity, max: ev.max };
+        return { kind: 'shield', id: ev.projectileId, targetId: ev.targetId, mode, weapon: weaponKey(ev.weaponType), type: ev.weaponType, result: ev.result, depleted: !!ev.depleted, integrity: ev.integrity, max: ev.max };
       }
-      case 'ComponentHit': return { kind: 'hull', id: ev.projectileId, targetId: ev.targetId, component: ev.component, entry: true, exit: true, visualOnly: ev.outcome === null,
+      case 'ComponentHit': return { kind: 'hull', id: ev.projectileId, targetId: ev.targetId, component: ev.component, entry: true, exit: !!ev.penetrates, visualOnly: ev.outcome === null,
         reactor: ev.component === 'reactor', outcome: ev.outcome, marks: ev.outcome !== 'destroyed', holes: ev.component === 'hull' && (ev.outcome === 'damaged' || ev.outcome === 'disabled') };
       case 'ConditionChanged': return { kind: 'condition', craftId: ev.craftId, from: ev.from, to: ev.to, cause: ev.cause || null };
       case 'CraftExploded': return { kind: 'explode', craftId: ev.craftId, bloom: ev.kind === 'bloom', x: ev.x, y: ev.y, smallRadius: ev.smallRadius, largeRadius: ev.largeRadius, damaged: ev.damaged || [], removed: ev.removed || [] };
@@ -256,7 +354,7 @@
     }
   }
 
-  // ---------------------------------------------------------------- battlefield overlays (plan step S47)
+  // ---------------------------------------------------------------- battlefield overlays
   // Map points are { x, y } in map units; screen points are { x, y } in pixels, or null when the camera cannot see the point (behind it).
   /** A circle on the map as a closed polyline: the last point repeats the first. */
   const circlePoints = (cx, cy, r, n = 64) => Array.from({ length: n + 1 }, (_, i) => {
@@ -271,8 +369,48 @@
   }
   /** The live markers of one team, or of every team when `team` is null. */
   const overlayMarkers = (world, team) => world.markers.filter(m => world.tick < m.deadlineTick && (team === null || m.side === team))
-    .map(m => ({ id: m.id, team: m.side, x: m.pos[0], y: m.pos[1], range: m.range, name: STS.mind.data().markerTypes[m.type].name,
+    .map(m => ({ id: m.id, team: m.side, onCraft: !!m.onCraft, assignees: m.assignees, ...(m.pos && { x: m.pos[0], y: m.pos[1] }), range: m.range, name: STS.mind.markerName(m),
       secondsLeft: Math.ceil((m.deadlineTick - world.tick) * world.dt - 1e-9) }));
+  /** The lines of the Team markers among `markers` (from overlayMarkers): between every two living members of a marker that are on the map,
+      each pair once however many markers join it. [{ from, to, ids (those markers) }] */
+  function teamLinks(world, markers) {
+    const out = new Map(), onMap = id => { const c = world.byId.get(id); return !!c && c.condition !== 'destroyed' && !c.aboard; };
+    for (const m of markers) {
+      if (!m.onCraft) continue;
+      const members = m.assignees.filter(onMap);
+      members.forEach((from, i) => {
+        for (const to of members.slice(i + 1)) {
+          const key = [from, to].sort().join(' '), link = out.get(key) || { from, to, ids: [] };
+          link.ids.push(m.id); out.set(key, link);
+        }
+      });
+    }
+    return [...out.values()];
+  }
+  /** The targeting arrows of every craft of both sides. One per craft under way ('move', or 'supply' when the move belongs to a task of a resupply mission),
+      and at most one 'attack': the most expensive (points) usable weapon that is aimed at a living enemy; of equally expensive ones, the best hit chance. */
+  function overlayArrows(world) {
+    const out = [];
+    for (const c of world.crafts) {
+      if (c.condition === 'destroyed') continue;
+      if (c.dest && c.systems.engines && !c.jump) {
+        const move = c.actions.find(a => a.slot === 'move'), owner = move && move.owner;
+        const task = owner != null && c.mind && Object.values(c.mind.tasks).flat().find(t => t.uid === owner);
+        const supply = !!task && STS.mind.data().goals.supplyMission.tasks.includes(task.taskId);
+        out.push({ kind: supply ? 'supply' : 'move', from: c.id, dest: { x: c.dest.x, y: c.dest.y } });
+      }
+      if (!c.systems.weapons || c.jump || STS.sim.isOffline(world, c)) continue;
+      let best = null;
+      for (const w of c.weapons) {
+        const t = w.target != null && world.byId.get(w.target);
+        if (!t || t.team === c.team || t.condition === 'destroyed' || !STS.sim.weaponUsable(c, w)) continue;
+        const cost = STS.data.weapons[w.type].cost, o = STS.sim.shotOdds(world, c, w, t);
+        if (!best || cost > best.cost || (cost === best.cost && o.chance > best.chance)) best = { kind: 'attack', from: c.id, to: t.id, cost, chance: o.chance, inRange: o.inRange };
+      }
+      if (best) out.push(best);
+    }
+    return out;
+  }
   /** The converter beams to draw: solid while energy transfers, not solid while the converter is aiming (or waits for range).
       A converter that is idle or halted, or whose craft cannot run it (see sim.stepConverters), has none. */
   function overlayBeams(world) {
@@ -299,6 +437,61 @@
     });
   }
 
-  STS.view.fxMath = { nearEdges, circlePoints, linePoints, labelSpot, overlayMarkers, overlayBeams, kappa, viewWidth, profDist, motOf, motG, motionPlan, shieldMul, shieldRadius, ringFactor, shieldReaction, rayBoxes, raySphere, faceCap, aimPoint, flightFraction, weaponKey, effectFor, clamp,
-    sstep, eOut, bloomPhases, bloomState, explosionBall, blastLight, ringState, zoneRing, wreckHeat, randomQuat, rotatedHalf, planWreck, flyerDist, flyerPlan, lensRadius, lensStrength, shipRayWorld };
+  // ---- status text ----
+  const LOW_ENERGY = 0.35;
+  const CONDITION_WORD = { damaged: 'Damaged', disabled: 'Disabled' };
+  /** The two status texts of a craft, '' where there is none: its condition, and its energy while below 35%. */
+  const statusTexts = (condition, energy, max) => ({ condition: CONDITION_WORD[condition] || '',
+    energy: max > 0 && energy / max < LOW_ENERGY ? 'Energy ' + Math.floor(100 * energy / max) + '%' : '' });
+
+  // ---- team colours ----
+  function toHsl(hex) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    const h = d === 0 ? 0 : 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+    return { h, s: d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1)), l };
+  }
+  function toHex({ h, s, l }) {
+    const a = s * Math.min(l, 1 - l);
+    const channel = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };
+    return '#' + channel(0) + channel(8) + channel(4);
+  }
+  /** The four colours of the team whose main colour is `main`: each other one differs from it in hue, saturation and lightness
+      as the reference colour of the same name differs from the reference main (STS.data.teamShades). Saturation and lightness stop at 0 and 1. */
+  function teamPalette(main) {
+    const ref = STS.data.teamShades, from = toHsl(ref.main), base = toHsl(main), unit = v => Math.max(0, Math.min(1, v));
+    const shade = name => { const to = toHsl(ref[name]); return toHex({ h: (base.h + to.h - from.h + 360) % 360, s: unit(base.s + to.s - from.s), l: unit(base.l + to.l - from.l) }); };
+    return { main, offset1: shade('offset1'), offset2: shade('offset2'), secondary: shade('secondary') };
+  }
+  const SUPPLY_ROLES = ['supplyGenerator', 'supplyDelivery'];
+  /** Which of the four colours a craft's engine trail takes; roll is 0 to 1. Supply craft: secondary. All others: main 50%, each offset 25%. */
+  const trailShade = (roleId, roll) => SUPPLY_ROLES.includes(roleId) ? 'secondary' : roll < 0.5 ? 'main' : roll < 0.75 ? 'offset1' : 'offset2';
+
+  /** How an ice rock breaks under a weapon of impact `impact` (C = view.asteroids.iceBreak, roll in [0, 1)): pieces, cone (degrees), force, volume share. */
+  function iceBreak(C, impact, roll) {
+    const share = (x, [a, b]) => clamp((x - a) / (b - a), 0, 1), mix = ([a, b], t) => a + (b - a) * t, t = share(impact, C.impact);
+    const lo = Math.round(mix([C.count[0], C.countMax], t)), hi = Math.round(mix([C.count[1], C.countMax], t)), count = lo + Math.floor(roll * (hi - lo + 1));
+    return { count, cone: mix(C.cone, t), force: mix(C.force, t), volume: mix(C.volume, share(count, C.volumeAt)) };
+  }
+  /** Opacity of a dynamic-opacity line at a time in ms: 0.25 up to 0.65 and back, every 2.6 s (css/main.css has the same). */
+  const LINE_PULSE = { min: 0.25, max: 0.65, period: 2600 };
+  const linePulse = ms => LINE_PULSE.min + (LINE_PULSE.max - LINE_PULSE.min) * (1 - Math.cos(2 * Math.PI * ms / LINE_PULSE.period)) / 2;
+  STS.view.fxMath = { LINE_PULSE, linePulse, iceBreak, statusTexts, teamPalette, trailShade, nearEdges, circlePoints, linePoints, labelSpot, overlayMarkers, teamLinks, overlayArrows, overlayBeams, kappa, shotKappa, viewWidth, profDist, motOf, motG, motionPlan, shieldRadius, ringFactor, shieldReaction, touchesTarget, pickMissRay, weaponLook, visualSpeed, rayBoxes, raySphere, faceCap, aimPoint, flightFraction, weaponKey, effectFor, clamp,
+    sstep, eOut, bloomPhases, bloomState, explosionBall, blastLight, ringState, zoneRing, wreckHeat, randomQuat, rotatedHalf, planWreck, flyerDist, flyerPlan, lensRadius, lensStrength, shipRayWorld,
+    DANGER_VIZ, dangerZoneCentre, TACTICAL_RAY, rayTip, fadeShare, freeFlight, rangeFade, shieldBreath };
+  /** The smoke emitter limit per game object (setting maxSmokes, 0 = no limit). add(owner, on) makes an emitter for `owner`; on() says whether it still emits,
+      has(id) whether any of its puffs are left. Above the limit the oldest one is marked dead and drop(id) removes its puffs. */
+  STS.view.createSmokeSlots = function (limit, has, drop) {
+    const owners = new WeakMap(); let next = 0;
+    return {
+      add(owner, on) {
+        const h = { id: ++next, dead: false, on: on || null }, max = limit();
+        if (!owner) return h;
+        const list = (owners.get(owner) || []).filter(e => (e.on && e.on()) || has(e.id));     // finished ones free their place
+        while (max > 0 && list.length >= max) { const old = list.shift(); old.dead = true; drop(old.id); }
+        list.push(h); owners.set(owner, list);
+        return h;
+      }
+    };
+  };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

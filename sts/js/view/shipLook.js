@@ -1,15 +1,15 @@
-/* Ship look (step 8b): what a ship looks like in the reference arena, ported from scaling_arena_v11. Visual only.
+/* Ship look: what a ship looks like in the reference arena, ported from scaling_arena_v12. Visual only.
    A ship is a group of hull cuboids (lit standard material tinted towards the team colour, thin edge lines), a thruster box with an engine plate and
-   glow, a ring beacon and a name label that keep their screen size, an engine trail (camera-facing ribbon), and the highlight sweep: a light line that
+   glow, a flat ring around it and a name label (both keep their screen size), an engine trail (camera-facing ribbon), and the highlight sweep: a light line that
    runs from head to tail over every hull every few seconds (it is drawn again, see-through, over the hull, and gets a pixel floor so small craft show it).
    Ship frame: +Z nose, +Y up, origin at the lowest point of the hull; the group sits at (x, hover, -y) and turns about Y.
    const look = STS.view.createShipLook({ T, scene, camera, viewHeight() -> px, teamColor(i) -> css colour });
    look.make(d) -> s   look.place(s)   look.edgeMat (the shared edge material)   look.remove(s)   look.step(dt, ships)   look.setLabels(bool)   look.dispose()
-   look.makeRibbon(cap) / ribVert / ribFinish and look.LOGD (the logarithmic-depth shader chunks) are shared with the combat effects (effects.js, step 11).
+   look.makeRibbon(cap) / ribVert / ribFinish and look.LOGD (the logarithmic-depth shader chunks) are shared with the combat effects (effects.js).
    d = { id, hull, team, x, y, heading, speed?, maxSpeed?, label?, state?, shield? } (see battlefield.js; shield = { up, frac } is read by effects.js).
-   d.state ('intact' | 'damaged' | 'disabled' | 'bloom' | 'destroyed', default intact) is the plain step 9 marking of a craft's condition: hull colour,
+   d.state ('intact' | 'damaged' | 'disabled' | 'bloom' | 'destroyed', default intact) is the plain marking of a craft's condition: hull colour,
    beacon and label colour, engine glow off when the engines are off. d.engines (default true) says whether they are: a craft in a Reactor Bloom keeps
-   moving, so its engines follow the flag. Damaged and Disabled look alike for now. Step 12 (effects.js) sets s.fxCond (the condition it has played: overrides d.state except for a jump), s.fxHold, s.fxGone. */
+   moving, so its engines follow the flag. Damaged and Disabled look alike for now. effects.js sets s.fxCond (the condition it has played: overrides d.state except for a jump), s.fxHold, s.fxGone. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {};
@@ -20,7 +20,7 @@
 
   function createShipLook(ctx) {
     const T = ctx.T, scene = ctx.scene, camera = ctx.camera, V3 = T.Vector3;
-    const VIEW = STS.data.view, HL = VIEW.highlight, TRAIL = VIEW.trail, HOVER = VIEW.hover;
+    const VIEW = STS.data.view, HL = VIEW.highlight, HOVER = VIEW.hover;
     const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
     const root3 = new T.Group(); scene.add(root3);
     let labelsOn = true, hlClock = 0, fxTime = 0;
@@ -35,7 +35,22 @@
     const prism = new T.ExtrudeGeometry(wedge, { depth: 1, bevelEnabled: false }); prism.translate(0, 0, -0.5); prism.rotateX(Math.PI / 2);
     const prismEdges = new T.EdgesGeometry(prism);
     const edgeMat = new T.LineBasicMaterial({ color: 0xa6bbd6, transparent: true, opacity: 0.45 });
-    const engineColor = new T.Color(TRAIL.engineColor);
+
+    /** A ring lying flat in the plane the ships move in (XZ). */
+    function flatRing(color) {
+      const m = new T.Mesh(planeGeo, new T.MeshBasicMaterial({ map: ringTex, color, transparent: true, opacity: 0, depthWrite: false, side: T.DoubleSide, fog: false }));
+      m.rotation.x = -Math.PI / 2; m.renderOrder = 1; m.raycast = () => {};
+      return m;
+    }
+    const _fwd = new V3(), _rel = new V3();
+    /** A craft that is destroyed, or that its reactor has consumed (the accumulation phase of a Reactor Bloom), carries no circle, label or other mark. */
+    const stripped = s => !!(s.fxGhost || s.fxGone || s.fxDis) || (s.fxCond || s.d.state) === 'destroyed';
+    /** Keeps the ring its size on screen, but never smaller than the hull it goes around (the ring is 0.75 of its square). */
+    function sizeRing(s, opacity) {
+      const depth = Math.max(0, _rel.copy(s.group.position).sub(camera.position).dot(_fwd));
+      s.beacon.scale.setScalar(Math.max(VIEW.beacon * depth, s.Rb * 3));
+      s.beacon.material.opacity = opacity; s.beacon.visible = opacity > 0 && !stripped(s);
+    }
 
     function textSprite(w, h, color, size) {
       const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -126,7 +141,7 @@ void main() {
     // ---- one ship ----
     function make(d) {
       const spec = d.spec || STS.shipModel.shipSpec(d.hull), col = ctx.teamColor(d.team || 0);
-      const s = { d, spec, col, boxes: spec.boxes, thr: spec.thr, cy: spec.cy, Rb: spec.radius, OD: spec.diameter, group: new T.Group(), meshes: [], xray: [], ready: false };
+      const s = { d, spec, col, trailCol: d.trailColor || col, boxes: spec.boxes, thr: spec.thr, cy: spec.cy, Rb: spec.radius, OD: spec.diameter, group: new T.Group(), meshes: [], xray: [], ready: false };
       const tint = new T.Color(0x70829c).lerp(new T.Color(col), 0.22); s.tint = tint; s.stateShown = null;
       s.hullMat = new T.MeshStandardMaterial({ color: tint, roughness: 0.55, metalness: 0.3 });
       s.hlU = hlUniforms(); patchHighlight(s.hullMat, s.hlU);
@@ -156,27 +171,25 @@ void main() {
       s.xrayMat = makeXrayMat(s.hlU);
       for (const m of s.meshes.concat([tbox])) { const x = new T.Mesh(m.geometry, s.xrayMat); x.position.copy(m.position); x.scale.copy(m.scale); x.visible = false; x.renderOrder = 5; x.raycast = () => {}; s.group.add(x); s.xray.push(x); }
       s.engW = Math.max(t.h.x, t.h.y) * 2;
-      s.glow = new T.Sprite(new T.SpriteMaterial({ map: soft, color: 0x9fe6ff, transparent: true, blending: T.AdditiveBlending, depthWrite: false, opacity: 0.85 }));
-      s.glow.scale.setScalar(s.engW * 2.6); s.glow.position.set(t.c.x, t.c.y, rearZ - s.engW * 0.25); s.group.add(s.glow);
-      s.beacon = new T.Sprite(new T.SpriteMaterial({ map: ringTex, color: col, transparent: true, depthTest: false, sizeAttenuation: false, fog: false }));
-      s.beacon.scale.set(VIEW.beacon, VIEW.beacon, 1); s.beacon.renderOrder = 9; s.beacon.position.set(0, s.cy, 0); s.group.add(s.beacon);
+      s.beacon = flatRing(col); s.beacon.position.set(0, -VIEW.ringDrop, 0); s.beacon.userData.ringOf = d.id; s.group.add(s.beacon);
       s.label = textSprite(360, 48, col, 24); s.label.scale.set(VIEW.labelScale[0], VIEW.labelScale[1], 1); s.label.center.set(-0.09, 0.5); s.label.position.set(0, s.cy, 0); s.group.add(s.label);
       s.label.visible = labelsOn && !!d.label; if (d.label) setText(s.label, d.label);
       root3.add(s.group);
-      s.ribbon = { rb: makeRibbon(400), S: [], t: 0, last: 0, emitting: false, head: new V3() };
+      shipFx.add(s);
       s.hlGlow = new T.Sprite(new T.SpriteMaterial({ map: soft, color: 0xffffff, transparent: true, blending: T.AdditiveBlending, depthWrite: false, depthTest: false, opacity: 0, fog: false }));
       s.hlGlow.visible = false; s.hlGlow.renderOrder = 12; root3.add(s.hlGlow);
       place(s);
       return s;
     }
-    // ---- condition marking (step 9, plain on purpose) ----
+    const shipFx = STS.view.createShipFx({ T, camera, group: root3, viewHeight: ctx.viewHeight, LOGD: { V1: LOGD_V1, V2: LOGD_V2, F1: LOGD_F1, F2: LOGD_F2 } });
+    // ---- condition marking (plain on purpose) ----
     const STATE_LOOK = {
       intact:    { hull: null,     emissive: 0x000000, ring: null,      text: null,      engine: true },
       damaged:   { dead: true, hull: 0x454a53, emissive: 0x000000, ring: '#8d939e', text: '#8d939e', engine: false },
       disabled:  { dead: true, hull: 0x3d424a, emissive: 0x000000, ring: '#7c828d', text: '#7c828d', engine: false },
-      bloom:     { hull: null,     emissive: 0x000000, ring: '#ff8a3d', text: '#ff8a3d', engine: null },     // engine: follows d.engines; glow, rays and ball are real effects (step 12)
+      bloom:     { hull: null,     emissive: 0x000000, ring: '#ff8a3d', text: '#ff8a3d', engine: null },     // engine: follows d.engines; glow, rays and ball are real effects
       destroyed: { dead: true, hull: 0x1b1d21, emissive: 0x000000, ring: '#7a3535', text: '#9a4a4a', engine: false },
-      jump:      { hull: null,     emissive: 0x1a1040, ring: '#b48cff', text: '#b48cff', engine: null }      // step 10: preparing or flying a jump (an intact craft); plain marking until the real effect
+      jump:      { hull: null,     emissive: 0x1a1040, ring: '#b48cff', text: '#b48cff', engine: null }      // preparing or flying a jump (an intact craft); plain marking until the real effect
     };
     function applyState(s) {
       const shownState = s.d.state === 'jump' ? 'jump' : (s.fxCond || s.d.state), st = STATE_LOOK[shownState] ? shownState : 'intact', L = STATE_LOOK[st], engine = L.engine === null ? s.d.engines !== false : L.engine, shown = st + (engine ? '' : '-noengine');
@@ -189,7 +202,7 @@ void main() {
       }
       s.thrMat.color.set(L.dead ? 0x23262b : 0x3e4756);
       s.beacon.material.color.set(L.ring || s.col); s.label.userData.color = L.text || s.col;
-      s.glow.visible = engine; s.plate.visible = engine;
+      s.engineOn = engine; s.plate.visible = engine;
       if (s.d.label) setText(s.label, s.d.label);
     }
     const _tmp = new T.Color();
@@ -200,11 +213,12 @@ void main() {
       s.group.position.set(d.x, HOVER, -d.y); s.group.rotation.y = d.heading + Math.PI / 2;         // the model's nose is +z
       s.group.updateMatrixWorld(true);
     }
-    function relabel(s) { s.label.visible = labelsOn && !!s.d.label && !s.fxGhost; if (s.d.label) setText(s.label, s.d.label); }
+    function clearTrail(s) { s.ribbon.S.length = 0; s.ribbon.emitting = false; }
+    function relabel(s) { s.label.visible = labelsOn && !s.labelHidden && !!s.d.label && !stripped(s); if (s.d.label) setText(s.label, s.d.label); }
     function remove(s) {
-      root3.remove(s.group, s.hlGlow, s.ribbon.rb.mesh);
-      s.ribbon.rb.geo.dispose(); s.ribbon.rb.mat.dispose();
-      for (const m of [...s.hullMats, s.thrMat, s.xrayMat, s.plateMat, s.glow.material, s.beacon.material, s.hlGlow.material]) m.dispose();
+      root3.remove(s.group, s.hlGlow);
+      shipFx.remove(s);
+      for (const m of [...s.hullMats, s.thrMat, s.xrayMat, s.plateMat, s.beacon.material, s.hlGlow.material]) m.dispose();
       s.label.material.map.dispose(); s.label.material.dispose();
     }
 
@@ -213,7 +227,10 @@ void main() {
       if (!ctx.reducedMotion || !ctx.reducedMotion()) hlClock += dt;
       const cyc = Math.max(HL.interval, HL.dur), p = (hlClock % cyc) / HL.dur, active = HL.on && p < 1 && !(ctx.reducedMotion && ctx.reducedMotion());
       const pxK = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, ctx.viewHeight());
+      const ringOpacity = STS.settings.get('shipRings') ? STS.settings.get('ringOpacity') : 0; camera.getWorldDirection(_fwd);
       for (const s of ships) {
+        sizeRing(s, ringOpacity);
+        if (stripped(s)) s.label.visible = false;
         const u = s.hlU;
         if (!active || s.d.removed || s.fxGone || !s.group.visible) { u.uHlStr.value = 0; s.hlGlow.visible = false; for (const x of s.xray) x.visible = false; continue; }
         const px = pxK * camera.position.distanceTo(s.group.position);                         // a small craft is a few pixels wide: floors in screen pixels
@@ -232,42 +249,15 @@ void main() {
         g.material.color.set(HL.color).multiplyScalar(Math.max(1, HL.bloom)); g.material.opacity = Math.min(1, HL.bloom) * env; g.visible = HL.bloom > 0 && env > 0.001;
       }
     }
-    const _col = new T.Color();
-    function stepTrails(dt, ships) {
-      const pxK = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, ctx.viewHeight());
-      for (const s of ships) {
-        const Tr = s.ribbon, r = Tr.rb, S = Tr.S; Tr.t += dt;
-        const v = s.d.speed || 0, maxV = s.d.maxSpeed || Math.max(v, 1), emit = TRAIL.on && v > 0.01;
-        const head = s.engLocal.clone().applyQuaternion(s.group.quaternion).add(s.group.position);
-        const power = Math.min(1, v / Math.max(0.2, 0.3 * maxV));
-        if (emit && !Tr.emitting) { S.push({ p: head.clone(), t: Tr.t, a: 0 }); Tr.last = Tr.t; }
-        else if (!emit && Tr.emitting) S.push({ p: Tr.head.clone(), t: Tr.t, a: 0 });
-        else if (emit && Tr.t - Tr.last >= Math.max(0.02, TRAIL.life / 396)) { S.push({ p: head.clone(), t: Tr.t, a: power }); Tr.last = Tr.t; }
-        Tr.emitting = emit; Tr.head.copy(head);
-        while (S.length && (Tr.t - S[0].t > TRAIL.life || S.length > 396)) S.shift();
-        const n = S.length + (emit ? 1 : 0);
-        if (!TRAIL.on || n < 2) { r.geo.setDrawRange(0, 0); continue; }
-        _col.set(TRAIL.color === 'ship' ? s.col : engineColor).multiplyScalar(TRAIL.bright);
-        const half = 0.4 * s.engW * 1.6 * TRAIL.width;
-        for (let i = 0; i < n; i++) {
-          const sm = i < S.length ? S[i] : null, p = sm ? sm.p : head, k = sm ? Math.min(1, (Tr.t - sm.t) / TRAIL.life) : 0;
-          const prev = i > 0 ? S[i - 1].p : p, next = i + 1 < S.length ? S[i + 1].p : emit ? head : p;
-          const w = Math.max(half * (1 + (TRAIL.tail - 1) * k), 0.5 * TRAIL.minPx * pxK * camera.position.distanceTo(p));
-          ribVert(r, i, p, prev, next, w, _col, 0.8 * (sm ? sm.a : power) * Math.pow(1 - k, TRAIL.fade));
-        }
-        ribFinish(r, n);
-      }
-      for (const s of ships) s.glow.material.opacity = 0.85 * (0.85 + 0.15 * Math.sin(fxTime * 20 + s.d.id.length * 1.7 + s.d.x));
-    }
     /** dt = visual seconds since the last call (simulated seconds in a battle, so a paused battle freezes the trails). */
-    function step(dt, ships) { fxTime += dt; stepHighlight(dt, ships); stepTrails(dt, ships); }
+    function step(dt, ships, realDt, tactical) { stepHighlight(dt, ships); shipFx.step(dt, realDt, tactical); }
 
     function dispose() {
       for (const o of [soft, ringTex, unitBox, unitEdges, planeGeo, edgeMat, prism, prismEdges]) o.dispose();
-      scene.remove(root3);
+      shipFx.dispose(); scene.remove(root3);
     }
 
-    return { make, place, relabel, remove, step, dispose, edgeMat, textSprite, setText, soft, ringTex, setLabels(on) { labelsOn = !!on; }, root: root3, makeRibbon, ribVert, ribFinish, LOGD: { V1: LOGD_V1, V2: LOGD_V2, F1: LOGD_F1, F2: LOGD_F2 } };
+    return { make, place, relabel, clearTrail, stripped, flatRing, remove, step, dispose, edgeMat, textSprite, setText, soft, ringTex, setLabels(on) { labelsOn = !!on; }, root: root3, makeRibbon, ribVert, ribFinish, viewHeight: ctx.viewHeight, LOGD: { V1: LOGD_V1, V2: LOGD_V2, F1: LOGD_F1, F2: LOGD_F2 } };
   }
 
   STS.view.createShipLook = createShipLook;

@@ -1,4 +1,4 @@
-/* Movement planners: sampled points, holding, going to a power draw area (plan step S27; spec 6; demo samplingPoints, ACTIONS). */
+/* Movement planners: sampled points, holding, going to a power draw area. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, mind = STS.mind;
@@ -12,7 +12,8 @@
     return onMap(world, [centre[0] + r * Math.cos(angle), centre[1] + r * Math.sin(angle)]);
   }
 
-  function samplingPoints(a, ctx, world) {
+  /** reach: the radius of the disk round the craft; the evaluation radius unless the planner says otherwise. */
+  function samplingPoints(a, ctx, world, reach = ctx.radius) {
     const n = typeof a.samples === 'number' ? a.samples : mind.readInput(a.samples.input, a.samples.args, ctx), craft = ctx.craft.pos;
     const disk = (centre, R) => Array.from({ length: n }, () => inDisk(world, centre, R));
     if (a.around && a.around.ally) {                                          // needAlly: role-supply.js
@@ -27,12 +28,12 @@
         return [onMap(world, [0, 1].map(i => craft[i] + (near.pos[i] - craft[i]) * ctx.radius / d))];
       }
     }
-    return disk(craft, ctx.radius);
+    return disk(craft, reach);
   }
 
-  function planSampled(task, ctx, world, onTie) {
+  function planSampled(task, ctx, world, onTie, reach, points) {
     const a = task.action, owner = mind.data().actionOwners[task.id] || task.id;
-    const items = samplingPoints(a, ctx, world).map((pos, i) => {
+    const items = (points || samplingPoints(a, ctx, world, reach)).map((pos, i) => {
       const pctx = Object.assign(mind.pointContext(ctx, pos), { keyBase: 't:' + owner + '/action/pointFactors' });
       const r = mind.evaluate(a.pointFactors, pctx);
       return { id: 'P' + (i + 1), pos, score: r.total, lines: r.lines };
@@ -41,6 +42,15 @@
     const best = pool.length ? mind.pickBest(pool, world, onTie) : null;
     return { kind: 'points', items, bestId: best ? best.id : null, score: best ? best.score : 0, instant: false, vetoed: !best,
       payload: best ? { kind: 'move', point: best.pos.slice() } : null };
+  }
+
+  /** Out of the danger zones: points as far as the craft can fly in one thinking cycle, the one furthest from any zone wins.
+      Nothing to do (and no draw) for a craft outside every zone or without working engines. */
+  function planFromDanger(task, ctx, world, onTie) {
+    const craft = world.byId.get(ctx.craft.id), reach = craft.thinkCycle * craft.maxSpeed;
+    if (!craft.systems.engines || !(reach > 0) || !mind.explosionThreat(world, craft))
+      return { kind: 'points', items: [], bestId: null, score: 0, instant: false, vetoed: true, payload: null };
+    return planSampled(task, ctx, world, onTie, reach);
   }
 
   /** A point short of the centre of the nearest power area, on the line from the craft. */
@@ -56,6 +66,7 @@
 
   mind.registerPlanners({
     moveToSampledPoint: { component: 'hull', plan: planSampled, start: mind.starters.move },
+    moveFromDangerZones: { component: 'hull', plan: planFromDanger, start: mind.starters.move },
     holdPosition: { component: 'hull', plan: () => instant('hold', { kind: 'hold' }), start: mind.starters.hold },
     moveToPowerDraw: { component: 'hull', plan: planPowerDraw, start: mind.starters.move },
   });

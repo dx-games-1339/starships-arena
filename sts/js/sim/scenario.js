@@ -1,4 +1,4 @@
-/* A Constructor scenario file as a battle (MG5). Pure: no DOM, no three.js, no random numbers. Loaded after blueprint.js.
+/* A Constructor scenario file as a battle. Pure: no DOM, no three.js, no random numbers. Loaded after blueprint.js.
    STS.scenario.toBattle(doc) -> { ok: true, battle, objects } | { ok: false, error }.  `doc` is a scenario as it is saved ({ format, version, type, name, map, ships }).
    The battle has the same shape as STS.deploy.buildBattle makes, plus `map` (a game map that is not in data/maps.js) and, for a ship from a
    loadout file, `hullDef` (a hull that is not in data/catalog.js). `objects` counts placed objects, which have no rules in a battle and are left out. */
@@ -10,7 +10,7 @@
   /** A loadout's numbers and model in the shape of a catalog hull. */
   function hullOfLoadout(l) {
     return { id: CUSTOM, name: l.name || 'Custom ship', slots: Object.assign({}, l.slots), cost: l.cost, integrity: l.integrity, visibility: l.visibility,
-      crossingTime: l.crossingTime, energyMax: l.energyMax, moveUpkeep: l.moveUpkeep,
+      speed: l.speed, energyMax: l.energyMax, moveUpkeep: l.moveUpkeep, turnTime: l.turnTime,
       jump: { rangeFrac: 0, prepTime: 0 },                                                     // loadouts have no jump (D12)
       model: { blocks: l.blocks.map(b => Object.assign({}, b)), cls: l.cls },
       composition: { hull: l.hullSize, internals: l.reactorSize > 0 ? [{ id: 'reactor', size: l.reactorSize }] : [] },
@@ -42,6 +42,8 @@
       const craft = { id: owner + '-' + craftId, craftId, owner, team, rosterIndex: n - 1,
         hull: ship.hull, equipment: ship.equipment.slice(), config: STS.fleet.copyConfig(ship.config),
         x: ship.x, y: ship.y, heading: ship.heading * Math.PI / 180, placeholder: false };
+      if (ship.placement) craft.placement = ship.placement.slice();
+      if (ship.weaponGroups) craft.weaponGroups = ship.weaponGroups.slice();
       if (ship.loadout) craft.hullDef = hullOfLoadout(ship.loadout);
       cost[team] += (craft.hullDef || STS.data.hulls[ship.hull]).cost + ship.equipment.reduce((sum, id) => sum + STS.data.equipment[id].cost, 0);
       crafts.push(craft);

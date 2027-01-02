@@ -12,7 +12,7 @@
   };
   const NEEDS = { point: 'a sample point', ship: 'a listed craft', part: 'a power part', group: 'a weapon group', groupTask: 'the group’s task', marker: 'a marker' };
 
-  /** What a name means: its F1 description, what it gives and what it reads. */
+  /** What a name means: its catalogue description, what it gives and what it reads. */
   function about(kind, id) {
     const e = STS.mind.describe(kind, id);
     if (!e) return '';
@@ -92,7 +92,7 @@
       fields.push(wrap('Weight', number('weight', f, 'weight', { optional: true, placeholder: 1 })));
 
       const extra = [];
-      if (f.kind === 'flat') extra.push(h('div', { class: 'rb-checks' }, check('not', 'Score when it is false instead'), check('showNa', 'Show in the log when it does not apply')));
+      if (f.kind === 'flat') extra.push(h('div', { class: 'rb-checks' }, check('not', 'Score when it is false instead')));
       if (f.points) {
         const step = () => { const p = f.points, span = p[p.length - 1][0] - p[0][0]; return p.length > 1 && span > 0 ? span / (p.length - 1) : 1; };
         extra.push(h('fieldset', { class: 'rb-points' }, h('legend', null, 'Curve: score at each value, in rising order'),

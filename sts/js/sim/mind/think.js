@@ -1,4 +1,4 @@
-/* Decision engine: one thinking cycle and its trace (plan step S25; spec 3, 4; demo thinkCycle, evaluateTask, pickBest).
+/* Decision engine: one thinking cycle and its trace (docs/ai/AI.md).
    Planners are looked up by name: { component, plan(task, ctx, world, onTie) -> { kind, items, excluded?, bestId, score, instant, vetoed, payload } }.
    Draw order: the goal tie; then per task its impulse, the plan's own draws; then the task tie. */
 (function (root) {
@@ -7,7 +7,7 @@
   const EPS = 1e-9;                                                        // math
   const sum = lines => lines.reduce((s, l) => s + l.value, 0);
   const copy = o => JSON.parse(JSON.stringify(o));                          // traces hold plain copies, never live references
-  const hooks = {};                                                         // place(world, craft, def, component, payload) -> { inst, ended }: plan step S26
+  const hooks = {};                                                         // place(world, craft, def, component, payload) -> { inst, ended }
 
   /** The highest score; a tie costs one draw. */
   function pickBest(items, world, onTie) {
@@ -37,6 +37,16 @@
     e.lines = addImpulse(mind.evaluate(def.factors, tctx).lines, craft, world);
     e.base = e.score = sum(e.lines);
     if (e.base <= mind.num(craft, 'c:taskMinScore')) { e.reason = 'task score too low'; return e; }   // judged by its own factors alone
+    const run = () => planTask(e, def, tctx, craft, world, onTie);
+    // Sample points are placed only for a task that is in line to win (D67): their scores never add to the task's score.
+    if (def.action.pointFactors) { e.status = 'pending'; deferred.set(e, run); }
+    else run();
+    return e;
+  }
+
+  const deferred = new WeakMap();                              // entry -> its planning, not yet run
+  function planTask(e, def, tctx, craft, world, onTie) {
+    e.status = 'rejected';
     e.plan = mind.lookup('planners', def.action.type).plan(def, tctx, world, onTie);
     if (!e.plan.instant && (e.plan.vetoed || e.plan.bestId == null)) {
       const value = -mind.num(craft, 'c:noCandidatePenalty');
@@ -44,7 +54,6 @@
       e.score += value; e.reason = 'nothing to act on';
     } else if (e.plan.vetoed) { e.status = 'vetoed'; e.reason = 'vetoed by the action'; }
     else e.status = 'placeable';
-    return e;
   }
 
   /** A task's entries: one, or one per weapon group. */
@@ -86,7 +95,7 @@
     const taskDef = id => Object.assign({ id }, roleOverride ? roleOverride.tasks[id] : mind.defOf(craft, 't', id));
     const targets = {};
     for (const g of goals) {
-      const gctx = Object.assign({}, ctx, { keyBase: 'g:' + g.id + '/factors', collect: [] });
+      const gctx = Object.assign({}, ctx, { goalId: g.id, keyBase: 'g:' + g.id + '/factors', collect: [] });
       const lines = addImpulse(mind.evaluate(g.factors, gctx).lines, craft, counted), total = sum(lines);
       targets[g.id] = gctx.bestObject || null;
       const entry = { id: g.id, total, lines, eligible: total > num('c:goalMinScore') };
@@ -96,25 +105,31 @@
       trace.goals.push(entry);
     }
     const eligible = trace.goals.filter(g => g.eligible).map(g => ({ id: g.id, score: g.total }));
-    if (!eligible.length) return finish();
+    if (!eligible.length) { if (!earlier) state.lastGoalId = null; return finish(); }
     const keyOf = p => p.taskId + (p.groupId ? ':' + p.groupId : '');
     const repeats = t => earlier.some(p => keyOf(p) === t.key || (p.component === t.component && taskDef(t.id).replaces));
-    let pool = eligible, placeable = [];
-    while (!placeable.length && pool.length) {
+    const open = t => t.status === 'placeable' || t.status === 'pending';
+    let pool = eligible, best = null;
+    while (!best && pool.length) {
       const won = pickBest(pool, counted, tie('goal')).id, winner = goals.find(g => g.id === won);
       trace.winnerGoalId = winner.id;
+      if (!earlier) state.lastGoalId = winner.id;           // the cycle's first decision is what Focus remembers
       ctx.goalTarget = targets[winner.id];
       const found = [];
       for (const id of winner.tasks) found.push(...tasksFor(craft, taskDef(id), ctx, counted, winner.id, tie('plan ' + id)));
       trace.tasks.push(...found);
-      if (earlier) for (const t of found) if (t.status === 'placeable' && repeats(t)) { t.status = 'rejected'; t.reason = 'already decided this cycle'; }
-      placeable = found.filter(t => t.status === 'placeable');
+      if (earlier) for (const t of found) if (open(t) && repeats(t)) { t.status = 'rejected'; t.reason = 'already decided this cycle'; }
+      // the highest score first; one that turns out to have nowhere to go drops out and the next takes its turn
+      for (let left = found.filter(open); left.length && !best; left = left.filter(open)) {
+        const top = pickBest(left, counted, tie('task'));
+        if (top.status === 'pending') deferred.get(top)();
+        if (top.status === 'placeable') best = top;
+      }
+      for (const t of found) if (best && open(t) && t !== best) { t.status = 'rejected'; t.reason = 'outscored by ' + best.key; }
       // The first decision has no fallback to the next goal. A later one moves on from a goal with nothing new to offer.
       pool = earlier ? pool.filter(g => g.id !== won) : [];
     }
-    if (!placeable.length) return finish();
-    const best = pickBest(placeable, counted, tie('task'));
-    for (const t of placeable) if (t !== best) { t.status = 'rejected'; t.reason = 'outscored by ' + best.key; }
+    if (!best) return finish();
 
     if (!hooks.place) throw new Error('no task placement: STS.mind.hooks.place is not set');
     const { inst, ended } = hooks.place(world, craft, taskDef(best.id), best.component, best.plan.payload);

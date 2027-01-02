@@ -1,4 +1,4 @@
-/* Camera rig (step 8b): the reference arena's camera, on a THREE.PerspectiveCamera. Visual only.
+/* Camera rig: the reference arena's camera, on a THREE.PerspectiveCamera. Visual only.
    Views (reference "VIEWS" and camera sections):
      tactical  the camera looks at a focus point from `dist` away, `tilt` degrees above the horizon (90 = straight down) and `yaw` around.
                It can follow a ship. Drag = rotate and tilt (reference), W A S D = slide, wheel = distance.
@@ -149,6 +149,14 @@
       setPose(p) {
         mode = 'free'; followId = null; userMoved = true; applyFov();
         yaw = p.yaw; pitch = clamp(p.pitch, -Math.PI / 2, Math.PI / 2); camera.position.set(p.position.x, Math.max(0.5, p.position.y), p.position.z); applyLook();
+      },
+      /** Put the tactical camera at a saved pose { x, y (map), height, yaw, tilt (degrees, below the horizon) }: the reverse of the header's readout. */
+      setTactical(p) {
+        mode = 'tactical'; followId = null; userMoved = true; applyFov();
+        yaw = p.yaw * DEG; tac.tilt = clamp(p.tilt, 1, 90) * DEG;
+        tac.dist = clamp((p.height - HOVER) / Math.sin(tac.tilt), C.tactical.min, C.tactical.max);
+        const flat = tac.dist * Math.cos(tac.tilt);
+        tac.focus.set(p.x - Math.sin(yaw) * flat, HOVER, -p.y - Math.cos(yaw) * flat); placeTactical();
       },
       refresh() { applyFov(); if (mode === 'tactical') placeTactical(); else if (mode === 'free') applyLook(); },
       init() { const m = mapSize(); tac.focus.set(m.width / 2, HOVER, -m.height / 2); applyFov(); placeTactical(); }

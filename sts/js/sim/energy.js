@@ -1,11 +1,11 @@
-/* Energy (plan step S10; spec 2.1 to 2.4; demo lines 298 to 327). Pure: no DOM, no randomness. Capacity and generation come from rules.energyStats
+/* Energy (spec 8.11). Pure: no DOM, no randomness. Capacity and generation come from rules.energyStats
    (world.js puts them on the craft). Once every rules.energy.upkeepPeriod seconds a craft gains its generation and pays its upkeep; a craft that cannot
    pay goes offline for rules.energy.offlineSeconds. An offline craft does not move, pays nothing and keeps generating.
 
-   POWER SWITCHING (plan step S12; spec 2.7; demo runPower). craft.partsOff holds the ids of switched-off parts (weapon id, '<craft id>-s<index>'). A switch
+   POWER SWITCHING (spec 8.11). craft.partsOff holds the ids of switched-off parts (weapon id, '<craft id>-s<index>', converter id, hangar id). A switch
    takes rules.energy.powerSwitchSeconds and applies at its end; one runs at a time per craft (craft.power = { mode, ids, endTick }). A switched-off part
    pays no upkeep; a switched-off weapon does not aim or fire; a switched-off shield is taken out of the
-   shield pool: the capacity drops, charge above the new capacity is lost, and it must be recharged after switching on again (D7, spec 2.7). */
+   shield pool: the capacity drops, charge above the new capacity is lost, and it must be recharged after switching on again (D7, spec 8.11). */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, sim = STS.sim = STS.sim || {};
@@ -23,18 +23,19 @@
   function refreshShield(c) {
     if (!c.shield) return;
     const defs = activeShields(c), pool = STS.rules.stackShields(defs);
-    c.shield = Object.assign({}, c.shield, { max: pool.max, integrity: Math.min(c.shield.integrity, pool.max), strength: defs.length ? pool.strength : c.shield.strength });
+    c.shield = Object.assign({}, c.shield, { max: pool.max, integrity: Math.min(c.shield.integrity, pool.max) });
   }
-  /** DEMO-QUIRK 9.6: a part being switched (on or off) is held by the switch itself; the demo's "override" task flag is ignored. */
+  /** QUIRK 9.6: a part being switched (on or off) is held by the switch itself; the "override" task flag is ignored. */
   const weaponUsable = (c, w) => !isOff(c, w.id) && !isBusy(c, w.id);
   const hasPoweredWeapon = weaponUsable;
 
-  /** Every part of a craft that can be switched: [{ id, kind: 'weapon'|'shield'|'converter', upkeep, converter, off, busy }]. */
+  /** Every part of a craft that can be switched: [{ id, kind: 'weapon'|'shield'|'converter'|'hangar', upkeep, converter, off, busy }]. */
   function powerParts(c) {
     const part = (id, kind, upkeep) => ({ id, kind, upkeep: upkeep || 0, converter: kind === 'converter', off: isOff(c, id), busy: isBusy(c, id) });
-    return c.weapons.map(w => part(w.id, 'weapon', STS.data.weapons[w.type].energyUpkeep))
+    return c.weapons.map(w => part(w.id, 'weapon', STS.rules.weaponDef(w).energyUpkeep))
       .concat(c.shieldIds.map((id, i) => part(shieldPartId(c, i), 'shield', STS.data.shields[id].energyUpkeep)))
-      .concat((c.converters || []).map(v => part(v.id, 'converter', 0)));             // craft.converters arrives with plan step S13
+      .concat((c.converters || []).map(v => Object.assign(part(v.id, 'converter', 0), { transferRate: STS.data.devices[v.type].transferRate })))
+      .concat((c.hangars || []).map(h => part(h.id, 'hangar', 0)));
   }
   /** Ids of the switched-on, free parts whose upkeep would be saved. */
   const partsToSwitchOff = (world, c) => powerParts(c).filter(p => !p.off && !p.busy && p.upkeep > 0).map(p => p.id);
@@ -65,11 +66,12 @@
     world.events.emit('PowerSwitched', { craftId: c.id, mode, ids });
   }
 
-  /** Upkeep per second as the craft is now (spec 2.2). Test-fixture hulls and parts without energy fields count 0. */
+  /** Upkeep per second as the craft is now (spec 8.11). Test-fixture hulls and parts without energy fields count 0. */
   function energyUse(world, c) {
     if (isOffline(world, c)) return 0;
     let use = c.dest ? c.hullDef.moveUpkeep || 0 : 0;
-    for (const w of c.weapons) if (!isOff(c, w.id)) use += STS.data.weapons[w.type].energyUpkeep || 0;
+    for (const w of c.weapons) if (!isOff(c, w.id)) use += STS.rules.weaponDef(w).energyUpkeep || 0;
+    for (const id of c.equipment || []) { const e = STS.data.equipment[id]; if (e && e.gives) use += e.energyUpkeep || 0; }
     const charging = sim.shieldRegenerating(world, c);
     for (const def of activeShields(c)) use += (def.energyUpkeep || 0) + (charging ? def.regenEnergy || 0 : 0);
     return use;
@@ -78,11 +80,13 @@
   function goOffline(world, c) {
     c.offlineUntil = world.tick + Math.round(ENERGY().offlineSeconds / world.dt);
     c.wasOffline = true;
-    for (const w of c.weapons) if (w.state === 'aiming' || w.state === 'ready') { w.state = 'idle'; w.aimRemaining = 0; }   // the aim is lost, the target kept
+    for (const w of c.weapons) sim.cancelCharge(world, c, w, 'offline');
+    for (const w of c.weapons) if (w.state === 'aiming' || w.state === 'ready') { w.state = 'idle'; }   // the aim is lost, the target kept
+    for (const w of c.weapons) { w.aimed = false; w.aimRemaining = 0; }                                // a weapon in cooldown loses it too
     world.events.emit('CraftOffline', { craftId: c.id, until: c.offlineUntil });
   }
 
-  /** Per craft, every tick, before it moves (demo: runEnergy). A destroyed craft has no energy to run. */
+  /** Per craft, every tick, before it moves. A destroyed craft has no energy to run. */
   function stepCraftEnergy(world, c) {
     if (c.condition === 'destroyed') return;
     if (c.wasOffline && !isOffline(world, c)) { c.wasOffline = false; world.events.emit('CraftOnline', { craftId: c.id }); }
@@ -95,5 +99,6 @@
 
   Object.assign(sim, { isOffline, energyFraction, energyUse, stepCraftEnergy,
     activeShields, shieldOn, weaponUsable, hasPoweredWeapon, powerParts, partsToSwitchOff, switchParts, stepCraftPower });
-  sim.craftSteps.push(stepCraftEnergy, stepCraftPower);                                // the demo's order: energy, then switching
+  sim.craftSteps.push(stepCraftEnergy, stepCraftPower);                                // order: energy, then switching
+  sim.aboardSteps.push(stepCraftEnergy, stepCraftPower);
 })(typeof globalThis !== 'undefined' ? globalThis : window);

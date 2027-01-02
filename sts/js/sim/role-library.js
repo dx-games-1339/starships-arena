@@ -1,15 +1,15 @@
-/* Role library and the sts-role file (role builder step F2). Added roles are merged with the shipped decision data when it is read
+/* Role library and the sts-role file (docs/ed/ROLE-BUILDER.md). Added roles are merged with the shipped decision data when it is read
    (STS.mind.data()); the shipped data is never changed. Every edit gives a new data object, so everything cached per data set
    (the settings schema, config.js) is worked out again. The library lives in memory. Pure.
 
    A file is self-contained: the role, its settings, and its own copies of every goal and task it uses.
    { format: 'sts-role', version: 1,
-     role: { id, name, goals: [goalId], hint?, needs?: ['weapon' | 'converter'] },
+     role: { id, name, goals: [goalId], hint?, needs?: ['weapon' | 'converter'], tags?: [word] },
      settings: { standoffFraction, ... },                     the role's values of decisions.roleParams
      goals: { goalId: goal }, tasks: { taskId: task },
      actionOwners?: { taskId: taskId },     tasks that share one action and its settings; a task left out owns its own
      defaults?: { 'c:...' | 'a:...': number } }   the role's own defaults for numbers that are not written in a goal or a task
-   Loadout files, scenario files and battles carry these documents in `roles` (step F3).
+   Loadout files, scenario files and battles carry these documents in `roles`.
    What is not in the file is the game's: categories, marker types, the other constants, and the behaviour behind every name. */
 (function (root) {
   'use strict';
@@ -22,6 +22,7 @@
   const shipped = () => STS.data.decisions;
   const docs = new Map();                              // role id -> checked, frozen document
   let cached = null;                                   // { base, data }
+  const builtIn = new WeakSet();                       // the documents that came with the game
 
   /** The shipped data with these documents added. */
   function merge(base, list) {
@@ -68,7 +69,7 @@
     if (out.length) return out;
 
     const r = doc.role;
-    fields(r, 'role', ['id', 'name', 'goals'], ['hint', 'needs']);
+    fields(r, 'role', ['id', 'name', 'goals'], ['hint', 'needs', 'tags']);
     if (!mind.isId(r.id)) out.push('role: the id must be letters, digits and _');
     if (typeof r.name === 'string' && r.name.length > MAX_NAME) out.push('role: the name is longer than ' + MAX_NAME + ' characters');
     if (typeof r.hint === 'string' && r.hint.length > MAX_HINT) out.push('role: the hint is longer than ' + MAX_HINT + ' characters');
@@ -145,11 +146,21 @@
     return done;
   }
   const clear = () => { docs.clear(); cached = null; };
+  /** Add the roles that come with the game (data/role-files.js, made from sts/roles/). Returns the problems: [] when all were added. */
+  function loadBuiltIn(list) {
+    const errors = [];
+    for (const doc of list || []) {
+      const r = add(doc);
+      if (r.ok) builtIn.add(docs.get(r.id));
+      else errors.push('Role ' + ((doc && doc.role && doc.role.id) || '?') + ' was not loaded: ' + r.error);
+    }
+    return errors;
+  }
   const ids = () => [...docs.keys()];
   const get = id => docs.has(id) ? clone(docs.get(id)) : null;
   const text = id => docs.has(id) ? write(docs.get(id)) : null;
 
-  // ---- roles carried by loadout files, scenario files and battles (step F3) ----
+  // ---- roles carried by loadout files, scenario files and battles ----
   const MAX_CARRIED = 50;
   const canon = v => Array.isArray(v) ? '[' + v.map(canon).join() + ']' : isObject(v) ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join() + '}' : JSON.stringify(v);
 
@@ -166,7 +177,8 @@
         let same = false;
         try { same = canon(doc) === canon(docs.get(id)); } catch (e) { /* nested too deeply: not the same */ }
         if (same) continue;
-        return no('A different role with the id ' + id + ' is already loaded. Reload the page to use this one.');
+        return no(builtIn.has(docs.get(id)) ? 'This file holds a different version of the role ' + id + ' than the game has.'
+          : 'A different role with the id ' + id + ' is already loaded. Reload the page to use this one.');
       }
       const r = add(doc);
       if (!r.ok) return no('Role in the file: ' + r.error);
@@ -211,7 +223,7 @@
       return [t.id, t];
     }));
     const role = { id: newId, name, goals: goalIds.map(g => goalMap.get(g)) };
-    for (const k of ['hint', 'needs']) if (from[k] !== undefined) role[k] = clone(from[k]);
+    for (const k of ['hint', 'needs', 'tags']) if (from[k] !== undefined) role[k] = clone(from[k]);
     const doc = { format: FORMAT, version: VERSION, role, goals, tasks,
       settings: Object.fromEntries(d.roleParams.filter(p => has(p.byRole, fromId)).map(p => [p.k, p.byRole[fromId]])) };
     if (Object.keys(actionOwners).length) doc.actionOwners = actionOwners;
@@ -220,5 +232,5 @@
     return doc;
   }
 
-  mind.library = { FORMAT, VERSION, MAX_BYTES, data, parse, add, include, usedBy, remove, clear, ids, get, text, copy };
+  mind.library = { FORMAT, VERSION, MAX_BYTES, data, parse, add, include, usedBy, loadBuiltIn, remove, clear, ids, get, text, copy };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

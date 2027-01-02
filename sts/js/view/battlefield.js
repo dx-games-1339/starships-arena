@@ -1,27 +1,29 @@
-/* Battlefield renderer (step 5, replaced in step 8b by the reference arena's scene): black scene on a perspective camera (camera.js), a floor with a border and
+/* Battlefield renderer (the reference arena's scene): black scene on a perspective camera (camera.js), a floor with a border and
    three fading grids, deployment zones, asteroid and gas areas, and ships drawn the reference way (shipLook.js: cuboid hulls, ring beacons, labels, engine
    trails, highlight sweep). Visual only: nothing here decides gameplay. Needs three.js r128 (global THREE); post-processing (bloom, later the lens pass)
    is used only when the examples scripts are loaded. Coordinates are map units (see js/data/maps.js); map (x, y) becomes three (x, 0, -y).
 
    const bf = STS.view.createBattlefield(containerEl, { onViewChange(stats), onSelect(ship|null), onContext({ id, ground, x, y }), onClick({ x, y }, touch) (return true to keep the selection), onContextLost(), onFrame(), getPair() });
+   bf.warmUp()                             compiles the shaders of every effect (warmUp.js); the battle screen calls it while loading, and it repeats by itself after a lost context
    bf.removeRocks(x, y, radius) / restoreRocks()   rocks destroyed by a Reactor Bloom (also: updateShip(id, { removed }) hides a removed craft)
    bf.setMap(map)                          draws a map and fits the view (whole map from above, or angled when options.tilt is on)
    bf.setShips([{ id, hull, team, x, y, heading, speed?, maxSpeed?, label?, state?, engines?, shield? }])   adds, updates and removes ships by id; shield = { up, frac } (sphere shown, integrity share) or null for a craft without one
    bf.updateShip(id, { x, y, heading, speed, state?, label?, shield? })   state ('intact' | 'damaged' | 'disabled' | 'bloom' | 'destroyed' | 'jump') marks the condition, engines (false) switches the engine glow off; label is redrawn only when given
-   bf.setOptions({ showGrid, showAreas, showZones, showLabels, tilt, bloom, live })   showGrid (floor, border, grid and axis labels) and the frame rate cap start as set in Settings
+                                          aboard marks a craft in a hangar (with removed): its wreckage goes with it, and hits still being played leave their marks on the hull
+   bf.setOptions({ showGrid, showAreas, showZones, showLabels, dangerZones, tilt, bloom, live })   showGrid (floor, border, grid and axis labels) and the frame rate cap start as set in Settings
                                            with showGrid off a border line appears only while a craft or the camera is near it (view.borderOff)
    bf.setView('tactical' | 'engage' | 'free' | 'top' | 'angled')   bf.view   bf.follow(id | null)   bf.setVariant('A'..'E')
    bf.setFxTime(seconds | null)            the clock of trails and the highlight sweep: simulated time in a battle (pauses with it); null = real time
    bf.setActiveZone(playerIndex | null)
    bf.setPlacement({ canGrab(id), onDrag(id, {x,y}) -> {x,y}|null, onDrop(id), onNudge(id, dx, dy, big) } | null)
                                            placement mode: dragging a grabbable ship moves it, dragging empty space pans, arrow keys nudge the selected ship
-   onContext: a right click that did not drag, or a long press on touch. id = the ship there or null, ground = the map point or null, x, y =
-   pixels relative to the canvas. The selection stays (ED S44g). Not called in placement mode.
-   bf.getShip(id)   bf.zoomBy(factor) (factor < 1 zooms in)   bf.fit()   bf.panBy(dx, dy)   bf.select(id)   bf.stats()   bf.dispose()
-   bf.kappa(at?, particle?)               the effect scale at a map point {x, y} (view centre when omitted): by that point's own distance to the camera (step 11)
+   onContext: a right click that did not drag, or a long press on touch. id = the ship there or null (a wreck counts as empty space), ground = the map point or null, x, y =
+   pixels relative to the canvas. The selection stays (command table). Not called in placement mode.
+   bf.getShip(id)   bf.zoomBy(factor) (factor < 1 zooms in)   bf.fit()   bf.panBy(dx, dy)   bf.pick(x, y, minPx?, liveOnly?)   bf.select(id)   bf.stats()   bf.cameraPose()   bf.setCamera(pose)   bf.dispose()
+   bf.kappa(at?, particle?)               the effect scale at a map point {x, y} (view centre when omitted): by that point's own distance to the camera
    bf.fx                                  the combat effects (js/view/effects.js): fx.event(simulation event), fx.reset(), fx.stats(); driven by setFxTime
    getPair() -> { shooter: id, target: id } | null     which two ships the engagement camera frames
-   Step 16: onContextLost() / onContextRestored() (the browser took the graphics away and gave them back: drawing and the battle wait meanwhile), onFatal(error) (the frame
+   onContextLost() / onContextRestored() (the browser took the graphics away and gave them back: drawing and the battle wait meanwhile), onFatal(error) (the frame
    loop failed five frames in a row and stopped), onQuality({ level, name, mode, auto }) (the governor lowered the quality); bf.setQuality('auto' | level) and bf.quality()
    bf.three = { scene, camera, renderer, composer, bloomPass }  for the effects of later steps */
 (function (root) {
@@ -41,10 +43,10 @@
   function makeLensPass(T) {
     try {
       const pass = new T.ShaderPass({
-        uniforms: { tDiffuse: { value: null }, uC: { value: Array.from({ length: LENS_MAX }, () => new T.Vector2(0.5, 0.5)) }, uR: { value: new Array(LENS_MAX).fill(0) }, uK: { value: new Array(LENS_MAX).fill(0) }, uAspect: { value: 1 }, uCount: { value: 0 } },
+        uniforms: { tDiffuse: { value: null }, uC: { value: Array.from({ length: LENS_MAX }, () => new T.Vector2(0.5, 0.5)) }, uR: { value: new Array(LENS_MAX).fill(0) }, uK: { value: new Array(LENS_MAX).fill(0) }, uS: { value: new Array(LENS_MAX).fill(0) }, uAspect: { value: 1 }, uCount: { value: 0 } },
         vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `
-uniform sampler2D tDiffuse; uniform vec2 uC[${LENS_MAX}]; uniform float uR[${LENS_MAX}]; uniform float uK[${LENS_MAX}]; uniform float uAspect; uniform float uCount; varying vec2 vUv;
+uniform sampler2D tDiffuse; uniform vec2 uC[${LENS_MAX}]; uniform float uR[${LENS_MAX}]; uniform float uK[${LENS_MAX}]; uniform float uS[${LENS_MAX}]; uniform float uAspect; uniform float uCount; varying vec2 vUv;
 void main() {
   vec2 off = vec2(0.0);
   for (int i = 0; i < ${LENS_MAX}; i++) {
@@ -55,7 +57,7 @@ void main() {
     if (d >= 1.0) continue;
     float z = sqrt(1.0 - d * d);
     vec2 dir = p / max(length(p), 1e-5);
-    float prof = d * d * (1.0 - 0.55 * z);
+    float prof = d * d * (1.0 - 0.55 * z) * (1.0 - smoothstep(1.0 - max(uS[i], 0.001), 1.0, d));
     off += -dir * uK[i] * uR[i] * 0.5 * prof / vec2(uAspect, 1.0);
   }
   gl_FragColor = texture2D(tDiffuse, vUv + off);
@@ -63,6 +65,20 @@ void main() {
       pass.enabled = false; return pass;
     } catch (e) { return null; }
   }
+
+  /** The composer of the post passes. With the smoothDistortion setting its buffers are multisampled like the canvas, so edges look the
+      same with and without the passes. Read when the composer is made. */
+  function makeComposer(T, renderer) {
+    let target;                                                      // undefined: three's own, not anti-aliased
+    if (STS.settings.get('smoothDistortion') && renderer.capabilities.isWebGL2 && renderer.getContext().getContextAttributes().antialias) {
+      target = new T.WebGLMultisampleRenderTarget(1, 1, { format: T.RGBAFormat });   // setSize gives it its size
+      target.samples = 4;
+    }
+    return new T.EffectComposer(renderer, target);
+  }
+  STS.view.makeComposer = makeComposer;
+
+  STS.view.makeLensPass = makeLensPass;           // the projectile preview gives each of its views one of its own
 
   function createBattlefield(container, opts) {
     const T = root.THREE;
@@ -75,6 +91,8 @@ void main() {
 
     // ---------------------------------------------------------------- renderer, scene, camera
     const renderer = new T.WebGLRenderer({ antialias: (root.devicePixelRatio || 1) < 2, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+    // Asking for a shader's compile status makes the browser wait for the compiler. Normal play does not ask; add ?shadercheck to the address to see shader errors.
+    renderer.debug.checkShaderErrors = /[?&]shadercheck\b/.test((root.location && root.location.search) || '');
     renderer.setClearColor(0x000000, 1);
     renderer.setPixelRatio(Math.min(root.devicePixelRatio || 1, C.pixelRatioMax));
     const canvas = renderer.domElement;
@@ -94,14 +112,14 @@ void main() {
     let composer = null, bloomPass = null, lensPass = null;
     try {
       if (T.EffectComposer && T.RenderPass && T.UnrealBloomPass) {
-        composer = new T.EffectComposer(renderer); composer.setPixelRatio(renderer.getPixelRatio()); composer.addPass(new T.RenderPass(scene, camera));
-        if (T.ShaderPass) lensPass = makeLensPass(T);                    // screen-space lens for the blasts' distortion spheres (step 12): enabled only while one lives
+        composer = makeComposer(T, renderer); composer.setPixelRatio(renderer.getPixelRatio()); composer.addPass(new T.RenderPass(scene, camera));
+        if (T.ShaderPass) lensPass = makeLensPass(T);                    // screen-space lens for the blasts' distortion spheres: enabled only while one lives
         if (lensPass) composer.addPass(lensPass);
         bloomPass = new T.UnrealBloomPass(new T.Vector2(1, 1), 0.9, 0.6, 0.7); composer.addPass(bloomPass);
       }
     } catch (e) { composer = null; bloomPass = null; lensPass = null; if (root.console) console.warn('Post-processing unavailable:', e); }
 
-    // ---------------------------------------------------------------- quality (step 16): the governor lowers the drawing resolution and the particle budget when frames are slow
+    // ---------------------------------------------------------------- quality: the governor lowers the drawing resolution and the particle budget when frames are slow
     const gov = STS.view.createGovernor();
     let lensAllowed = true;
     function applyQuality() {
@@ -115,7 +133,7 @@ void main() {
 
     // ---------------------------------------------------------------- view state
     let W = 1, H = 1, map = null, alive = true, raf = 0, viewChanged = true, autoFit = true, fxTime = null, lastFx = 0, lastNow = 0;
-    const options = { showGrid: STS.settings.get('mapGrid'), showAreas: false, showZones: true, showLabels: true, tilt: false, bloom: false, live: true };
+    const options = { showGrid: STS.settings.get('mapGrid'), showAreas: false, showZones: true, showLabels: true, selectedLabelsOnly: false, dangerZones: false, tilt: false, bloom: false, live: true, tacticalInfo: false };
     const keys = new Set();
     const ships = new Map();                                       // id -> ship of shipLook
     let selectedId = null;
@@ -123,12 +141,13 @@ void main() {
     const invalidate = () => {};                                   // kept for callers: the scene is drawn every frame
 
     const look = STS.view.createShipLook({ T, scene, camera, viewHeight: () => H, teamColor, reducedMotion });
-    const fx = fxRef = STS.view.createEffects({ T, scene, camera, look, ships, reducedMotion, lensPass });   // combat effects (step 11): projectiles, shields, hit fx; created before any ship so the flash lights exist from the start
-    const envGroup = new T.Group(); scene.add(envGroup);          // flash and dust sprites of the environment looks (step 13); not part of the map layers, so a map rebuild keeps them
+    const fx = fxRef = STS.view.createEffects({ T, scene, camera, look, ships, reducedMotion, lensPass });   // combat effects: projectiles, shields, hit fx; created before any ship so the flash lights exist from the start
+    const envGroup = new T.Group(); scene.add(envGroup);          // flash and dust sprites of the environment looks; not part of the map layers, so a map rebuild keeps them
     const env = STS.view.createEnvironmentFx();
     const ast = STS.view.createAsteroids({ T, group: envGroup, soft: look.soft, hover: HOVER, ships, fx });
+    fx.setObstacles(ast);
     let timed = null, timedMap = null;                             // scenario maps: timed effects
-    const fxApi = Object.assign({}, fx, { event(ev) { fx.event(ev); ast.event(ev); }, reset() { fx.reset(); ast.restore(); if (timed) timed.load(timedMap); } });   // the combat effects plus the environment looks, one entry point
+    const fxApi = Object.assign({}, fx, { reset() { fx.reset(); ast.restore(); if (timed) timed.load(timedMap); } });   // the combat effects plus the environment looks, one entry point
     const rig = STS.view.createCameraRig(T, camera, {
       map: () => map, size: () => ({ w: W, h: H }),
       followPos: id => { const s = ships.get(id); return s ? s.group.position.clone().setY(HOVER) : null; },
@@ -152,6 +171,30 @@ void main() {
     /** The screen pixel (relative to the canvas) of a map point at the height ships float at, or null when it is behind the camera. */
     function screenOf(x, y) {
       _s.set(x, HOVER, -y).project(camera);
+      return _s.z > 1 ? null : { x: (_s.x + 1) * W / 2, y: (1 - _s.y) * H / 2 };
+    }
+
+    /** The lowest screen pixel of a craft's hull (the corners of its boxes), or null without one in front of the camera. */
+    const _c = new V3();
+    function hullBottom(id) {
+      const s = ships.get(id);
+      if (!s) return null;
+      let low = null;
+      for (const b of s.boxes.concat([s.thr])) for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        _c.set(b.c.x + sx * b.h.x, b.c.y + sy * b.h.y, b.c.z + sz * b.h.z).applyMatrix4(s.group.matrixWorld).project(camera);
+        const y = (1 - _c.y) * H / 2;
+        if (_c.z <= 1 && (low === null || y > low)) low = y;
+      }
+      return low;
+    }
+
+    /** The screen pixel of the tip of a craft's Tactical info ray, or null: no ray (destroyed, not drawn) or behind the camera. */
+    function tacticalTip(id) {
+      const s = ships.get(id);
+      if (!s || s.destroyed || s.removed || !s.group.visible) return null;
+      const p = s.group.position, e = camera.matrixWorld.elements, M = STS.view.fxMath;
+      const tip = M.rayTip({ x: p.x, y: p.y + s.cy, z: p.z }, camera.position, { x: e[4], y: e[5], z: e[6] }, M.TACTICAL_RAY.up);
+      _s.set(tip.x, tip.y, tip.z).project(camera);
       return _s.z > 1 ? null : { x: (_s.x + 1) * W / 2, y: (1 - _s.y) * H / 2 };
     }
 
@@ -285,53 +328,97 @@ void main() {
     function applyOptions() {
       layers.floor.visible = options.showGrid;
       layers.grid.visible = options.showGrid; layers.labels.visible = options.showGrid; layers.zones.visible = options.showZones; layers.outlines.visible = options.showAreas;
-      look.setLabels(options.showLabels); for (const s of ships.values()) look.relabel(s);
+      look.setLabels(options.showLabels); for (const s of ships.values()) markLabel(s);
     }
 
     // ---------------------------------------------------------------- ships
-    const selSprite = new T.Sprite(new T.SpriteMaterial({ map: look.ringTex, color: 0xffffff, transparent: true, depthTest: false, sizeAttenuation: false, fog: false }));
-    selSprite.scale.set(VIEW.beacon * 1.6, VIEW.beacon * 1.6, 1); selSprite.renderOrder = 11; selSprite.visible = false; scene.add(selSprite);
+    const selRing = look.flatRing(0xffffff);                       // around the chosen ship, outside its team ring
+    selRing.material.opacity = 0.9; selRing.visible = false; scene.add(selRing);
+    /** With selectedLabelsOnly, only the chosen ship carries its name and figures. */
+    function markLabel(s) { s.labelHidden = options.selectedLabelsOnly && s.d.id !== selectedId; look.relabel(s); }
 
-    function addShip(d) { const s = look.make(Object.assign({ heading: 0, team: 0 }, d)); ships.set(s.d.id, s); }
-    function removeShip(id) { const s = ships.get(id); fx.forget(s); look.remove(s); ships.delete(id); if (selectedId === id) select(null); }
+    // ---------------------------------------------------------------- danger zones ("UI effects"), drawn as in the reference arena
+    const DZ = STS.view.fxMath.DANGER_VIZ;
+    const dzCircle = own(new T.BufferGeometry().setFromPoints(Array.from({ length: DZ.circle }, (_, i) => {
+      const a = i / DZ.circle * Math.PI * 2; return new V3(Math.cos(a), 0, Math.sin(a)); })));
+    const dzDisc = own(new T.CircleGeometry(1, DZ.disc).rotateX(-Math.PI / 2));
+    function makeZones(s) {
+      s.dzViz = [];
+      for (const z of DZ.zones) {
+        const ring = new T.LineLoop(dzCircle, new T.LineBasicMaterial({ color: s.col, transparent: true, opacity: z.ring, depthWrite: false, depthTest: false }));
+        const fill = new T.Mesh(dzDisc, new T.MeshBasicMaterial({ color: s.col, transparent: true, opacity: z.fill, depthWrite: false, depthTest: false, side: T.DoubleSide }));
+        for (const o of [ring, fill]) { o.frustumCulled = false; o.renderOrder = DZ.order; o.userData.zone = z.key; o.userData.zoneOf = s.d.id; scene.add(o); s.dzViz.push(o); }
+      }
+    }
+    function dropZones(s) { if (s.dzViz) for (const o of s.dzViz) { scene.remove(o); o.material.dispose(); } s.dzViz = null; }
+    /** The radii are the simulation's own, from the craft's hull (d.dangerZone); a craft without them (deployment) has no zones. */
+    function stepDangerZones() {
+      for (const s of ships.values()) {
+        const radii = s.d.dangerZone, blooming = !!s.rx && !s.rx.done && !s.rx.ex;
+        const at = options.dangerZones && radii ? STS.view.fxMath.dangerZoneCentre({ drawn: s.group.visible, dissolving: !!s.fxDis,
+          destroyed: (s.fxCond || s.d.state) === 'destroyed', blooming }) : null;
+        if (!at) { if (s.dzViz) for (const o of s.dzViz) o.visible = false; continue; }
+        if (!s.dzViz) makeZones(s);
+        for (const o of s.dzViz) {
+          const r = radii[o.userData.zone];
+          if (at === 'ball') o.position.copy(s.rx.bp); else o.position.copy(s.group.position).setY(s.group.position.y + s.cy);
+          o.visible = true; o.scale.set(r, 1, r);
+        }
+      }
+    }
+
+    function addShip(d) { const s = look.make(Object.assign({ heading: 0, team: 0 }, d)); ships.set(s.d.id, s); markLabel(s); }
+    function removeShip(id) { const s = ships.get(id); fx.forget(s); dropZones(s); look.remove(s); ships.delete(id); if (selectedId === id) select(null); }
     function setShips(list) {
       const keep = new Set(list.map(d => d.id));
       for (const id of [...ships.keys()]) if (!keep.has(id)) removeShip(id);
       for (const d of list) {
         const s = ships.get(d.id);
         if (s && (s.d.hull !== d.hull || s.d.team !== (d.team || 0))) { removeShip(d.id); addShip(d); }
-        else if (s) { Object.assign(s.d, d); look.place(s); look.relabel(s); }
+        else if (s) { hiding(s, d); Object.assign(s.d, d); s.trailCol = s.d.trailColor || s.col; look.place(s); look.relabel(s); }
         else addShip(d);
       }
       changed();
     }
-    function updateShip(id, patch) { const s = ships.get(id); if (!s) return; Object.assign(s.d, patch); look.place(s); if ('label' in patch) look.relabel(s); }   // a label is redrawn only when the patch carries one
+    /** A craft that is hidden or comes back (taken into a hangar, released, Restart) leaves no engine trail behind at its old place. */
+    function hiding(s, next) { if ('removed' in next && !!next.removed !== !!s.d.removed && !s.fxHold) look.clearTrail(s); }
+    function updateShip(id, patch) { const s = ships.get(id); if (!s) return; hiding(s, patch); Object.assign(s.d, patch); look.place(s); if ('label' in patch) look.relabel(s); }   // a label is redrawn only when the patch carries one
 
     function select(id) {
       selectedId = id && ships.has(id) ? id : null;
+      for (const s of ships.values()) markLabel(s);
       if (opts.onSelect) opts.onSelect(selectedId ? Object.assign({}, ships.get(selectedId).d) : null);
     }
     const _p = new V3();
-    function pick(px, py, minPx) {
-      ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray.setFromCamera(ndc, camera);
-      const meshes = []; for (const s of ships.values()) if (s.group.visible && !s.fxGhost) meshes.push(...s.meshes);
+    /** The craft among `list` that the ray hits (one of `meshes`), else the one whose centre is nearest on screen, within minPx. */
+    function pickAmong(list, meshes, minPx) {
       const h = ray.intersectObjects(meshes)[0];
       if (h) return h.object.userData.ship.d.id;
-      let best = null, bd = minPx || 18;                         // otherwise the ship whose centre is nearest on screen, within a few pixels
-      for (const s of ships.values()) {
-        if (!s.group.visible || s.fxGhost) continue;
+      let best = null, bd = minPx || 18;
+      for (const s of list) {
         _p.copy(s.group.position).setY(HOVER + s.cy).project(camera); if (_p.z > 1) continue;
         const d = Math.hypot((_p.x - ndc.x) * W / 2, (_p.y - ndc.y) * H / 2);
         if (d < bd) { bd = d; best = s.d.id; }
       }
       return best;
     }
+    /** The craft at a screen pixel, or null. An exploded craft is picked by its wreckage; a craft still flying wins over a wreck.
+        liveOnly leaves wrecks out. */
+    function pick(px, py, minPx, liveOnly) {
+      ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+      const live = [...ships.values()].filter(s => s.group.visible && !s.fxGhost);
+      const id = pickAmong(live, live.flatMap(s => s.meshes), minPx);
+      if (id || liveOnly) return id;
+      const meshes = fx.wreckMeshes();
+      return pickAmong(new Set(meshes.map(m => m.userData.ship)), meshes, minPx);
+    }
+    const wrecked = s => fx.wreckMeshes().some(m => m.userData.ship === s);
 
     // ---------------------------------------------------------------- input: drag, wheel, pinch, keyboard
     const pointers = new Map();
     let drag = null, pinch = null, placement = null, grab = null, pressTimer = 0, longPressed = false;
     const stopPress = () => clearTimeout(pressTimer);
-    function context(at, minPx) { if (opts.onContext) opts.onContext({ id: pick(at.x, at.y, minPx), ground: groundAt(at.x, at.y), x: at.x, y: at.y }); }
+    function context(at, minPx) { if (opts.onContext) opts.onContext({ id: pick(at.x, at.y, minPx, true), ground: groundAt(at.x, at.y), x: at.x, y: at.y }); }
     function setPlacement(cfg) { placement = cfg || null; grab = null; canvas.classList.toggle('placing', !!placement); }
     const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -426,9 +513,11 @@ void main() {
       userView(); e.preventDefault();
     });
     canvas.addEventListener('keyup', e => keys.delete(e.code));
+    /** A slide or turn key pressed or released while something else has the focus (the battle screen). */
+    function holdKey(code, down) { if (down) { keys.add(code); userView(); } else keys.delete(code); }
     canvas.addEventListener('blur', () => keys.clear());
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!alive) return; contextLost = true; if (opts.onContextLost) opts.onContextLost(); });
-    canvas.addEventListener('webglcontextrestored', () => { if (!alive) return; contextLost = false; lastNow = 0; lastDrawn = 0; changed(); gov.reset(); applyQuality(); if (opts.onContextRestored) opts.onContextRestored(); });
+    canvas.addEventListener('webglcontextrestored', () => { if (!alive) return; contextLost = false; lastNow = 0; lastDrawn = 0; changed(); gov.reset(); applyQuality(); if (warmed) warmUp(); if (opts.onContextRestored) opts.onContextRestored(); });
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
     if (ro) ro.observe(container); else root.addEventListener('resize', resize);
@@ -462,7 +551,13 @@ void main() {
 
     let maxFps = opts.maxFps === undefined ? STS.settings.get('maxFps') : opts.maxFps;   // frame rate cap (Settings); 0 = no cap
     const gate = STS.createFrameGate();
-    let contextLost = false, failures = 0, lastDrawn = 0;
+    let contextLost = false, failures = 0, lastDrawn = 0, warmed = false;
+    /** Compile the battle's shaders now (warmUp.js). Call after the map and the craft are set. A failure only means they are compiled when first needed. */
+    function warmUp() {
+      warmed = true;
+      try { STS.view.warmUpShaders({ T, renderer, scene, camera, composer, bloomPass, lensPass }); }
+      catch (e) { if (root.console) console.warn('Shader warm-up failed:', e); }
+    }
     /** One animation frame. A frame that throws is reported and skipped; five in a row stop the loop (the error would only repeat) and call onFatal. */
     function frame(nowMs) {
       if (!alive) return;
@@ -484,7 +579,7 @@ void main() {
       rig.update(dt, keys);
       let vdt = dt;
       if (fxTime !== null) { vdt = Math.max(0, fxTime - lastFx); lastFx = fxTime; }
-      look.step(vdt, ships.values());
+      look.step(vdt, ships.values(), dt, options.tacticalInfo);
       ast.frame(fxTime, vdt); env.frame(vdt);
       if (timed && fxTime !== null) timed.advance(fxTime, vdt);                      // asteroids, then gas (it keeps drifting in real time outside a battle)
       if (fxTime !== null) fx.frame(fxTime, vdt);                  // effects run on the effect clock (simulated time), so a paused battle freezes them
@@ -493,9 +588,11 @@ void main() {
       for (const g of grids) { const f = g.userData.fade, k = f ? 1 - clamp((alt - f[0]) / (f[1] - f[0]), 0, 1) : 1; g.material.opacity = g.userData.base * k; g.visible = k > 0.02; }
       for (const a of axisLabels) a.scale.set(0.1 * kf, 0.025 * kf, 1);
       showEdges();
+      stepDangerZones();
       const sel = ships.get(selectedId);
-      if (sel && sel.group.visible && !sel.fxGhost) { selSprite.visible = true; selSprite.position.set(sel.group.position.x, HOVER + sel.cy, sel.group.position.z); } else selSprite.visible = false;
+      if (sel && (sel.group.visible && !look.stripped(sel) || wrecked(sel))) { selRing.visible = true; selRing.position.set(sel.group.position.x, HOVER - VIEW.ringDrop, sel.group.position.z); selRing.scale.copy(sel.beacon.scale).multiplyScalar(1.6); } else selRing.visible = false;
       const lensOn = !!(lensPass && composer && lensAllowed && fx.lensActive()), bloomOn = !!(composer && bloomPass && options.bloom);
+      fx.renderSmoke(renderer);                                     // low resolution smoke, laid over the scene as it is drawn
       if (lensOn || bloomOn) { if (bloomPass) bloomPass.enabled = bloomOn; if (lensPass) lensPass.enabled = lensOn; composer.render(); } else renderer.render(scene, camera);
       if (opts.onDrawn) opts.onDrawn();                            // 2D overlays: the camera is the one just drawn with
       if (viewChanged || rig.userMoved) { viewChanged = false; if (opts.onViewChange) opts.onViewChange(stats()); }
@@ -508,11 +605,11 @@ void main() {
       alive = false; cancelAnimationFrame(raf); stopPress();
       if (ro) ro.disconnect(); else root.removeEventListener('resize', resize);
       fx.dispose(); if (timed) timed.dispose(); ast.dispose(); scene.remove(envGroup);
-      for (const s of [...ships.values()]) look.remove(s);
+      for (const s of [...ships.values()]) { dropZones(s); look.remove(s); }
       ships.clear(); look.dispose();
       for (const g of Object.values(layers)) freeGroup(g);
       for (const o of owned) if (o.dispose) o.dispose();
-      selSprite.material.dispose();
+      selRing.material.dispose();
       if (composer) { try { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); } catch (e) { /* nothing to free */ } }
       renderer.dispose();
       if (renderer.forceContextLoss) renderer.forceContextLoss();
@@ -523,20 +620,30 @@ void main() {
     raf = requestAnimationFrame(frame);
 
     return {
-      canvas, three: { scene, camera, renderer, composer, bloomPass },
+      warmUp, holdKey, canvas, three: { scene, camera, renderer, composer, bloomPass },
       /** The rocks still drawn: [{ x, y, size }] in map units (tests and tools). */
       rocks: () => ast.rocks(),
-      setMap, setShips, updateShip, removeRocks, restoreRocks, setOptions, fit, select, stats, dispose, setActiveZone, setPlacement, groundAt, screenOf, teamColor, pick, invalidate,
+      setMap, setShips, updateShip, removeRocks, restoreRocks, setOptions, fit, select, stats, dispose, setActiveZone, setPlacement, groundAt, screenOf, hullBottom, tacticalTip, teamColor, pick, invalidate,
       zoomBy: (f, at) => { rig.zoomBy(f); userView(); },
       panBy: (dx, dy) => { rig.panBy(dx, dy); userView(); },
       setMaxFps(n) { maxFps = n; gate.reset(); gov.reset(); },
       setQuality, quality: qualityInfo,
       setView(v) { rig.setView(v); autoFit = v === 'top' || v === 'angled'; changed(); },
       get view() { return rig.mode === 'tactical' && autoFit ? (options.tilt ? 'angled' : 'top') : rig.mode; },
+      /** Start from a saved tactical camera pose (see cameraPose); the whole-map fit no longer replaces it on a resize. */
+      setCamera(p) { rig.setTactical(p); userView(); },
       follow(id) { rig.follow(id); userView(); },
       setVariant(k) { rig.setVariant(k); },
       setFxTime(t) { fxTime = t === null || t === undefined ? null : t; if (fxTime !== null && lastFx > fxTime) lastFx = fxTime; },
       kappa, fx: fxApi,
+      /** Where the camera is and where it looks, in the units of a scenario file: x, y on the map, height above it; yaw (0 = map north,
+          positive turns left), tilt (degrees below the horizon, 90 = straight down), roll (the camera never rolls) and the vertical field of view. */
+      cameraPose() {
+        const p = rig.pose();
+        return { x: p.x, y: -p.z, height: p.y, yaw: Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)) / DEG, tilt: -p.pitch / DEG, roll: 0, fov: camera.fov };
+      },
+      /** What is drawn of a craft, which can trail the simulation by a moment: { stripped (destroyed, consumed or hidden: no marks), condition }. null: no such craft. */
+      drawn(id) { const s = ships.get(id); return s ? { stripped: look.stripped(s) || !s.group.visible, condition: s.fxCond || s.d.state || 'intact' } : null; },
       getShip: id => ships.has(id) ? Object.assign({}, ships.get(id).d) : null,
       get options() { return Object.assign({}, options); },
       get hasPostFx() { return !!composer; }

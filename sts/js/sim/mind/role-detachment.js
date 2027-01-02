@@ -1,4 +1,4 @@
-/* Combat: Detachment (plan step S35; spec 7, Appendix C and D; demo INPUTS, nearestPositionMarker): a detachment advances from one
+/* Combat: Detachment. A detachment advances from one
    Take position marker to the next; the first craft to think places it and the others move into it. The inputs its goals and tasks name.
    Goals, tasks and every number are data; its planner is in plans-marker.js. Pure. */
 (function (root) {
@@ -21,6 +21,7 @@
       const all = positionMarkers(ctx);
       return all.length ? Math.min(...all.map(m => mind.borderDistance(ctx.craft.pos, m))) : null;
     }),
+    'point.inPositionZone': bool(ctx => positionMarkers(ctx).some(m => mind.borderDistance(ctx.point, m) < 0)),
     'point.advanceProgress': number(ctx => { const to = assumedEnemy(ctx); return to ? dist(ctx.craft.pos, to) - dist(ctx.point, to) : null; }),
     'point.stepLength': number(ctx => dist(ctx.craft.pos, ctx.point)),
     'point.enemyPressure': number(enemyPressure),

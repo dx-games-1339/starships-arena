@@ -1,4 +1,4 @@
-/* Combat: Basic (plan step S33; spec 4.2, Appendix C and D; demo INPUTS, SETS): the inputs and the query set its goals and tasks name.
+/* Combat: Basic: the inputs and the query set its goals and tasks name.
    Goals, tasks and every number are data; the planners they use exist already. Later combat roles share these names. Pure. */
 (function (root) {
   'use strict';

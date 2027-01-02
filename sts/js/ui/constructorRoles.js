@@ -1,4 +1,4 @@
-/* Constructor, Roles tab (F4). STS.ui.roleBuilder(body, saved): saved.doc is the draft and survives leaving the tab. */
+/* Constructor, Roles tab. STS.ui.roleBuilder(body, saved): saved.doc is the draft and survives leaving the tab. */
 (function () {
   'use strict';
   const { h } = STS.ui;

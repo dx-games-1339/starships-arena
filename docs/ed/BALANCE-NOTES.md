@@ -1,4 +1,4 @@
-# Balance notes (S48, 24 December 2026)
+# Balance notes (24 December 2026)
 
 No balance numbers or battle rules were changed. A battle that reaches 25 minutes is a draw (DECISIONS D37).
 
@@ -46,9 +46,7 @@ Bastion (6 craft) is too small a sample to judge.
 
 ## Why battles do not end
 
-1. **Energy.** Hulls generate nothing, and the AI fits reactors only on Supply: Generator craft. A C1 cannon shot costs 16 of a Firefly's 100, so most AI craft have about six shots for the whole match.
-
-   *Correction (S49):* the AI fits one reactor and one battery on every craft that can pay for them and a weapon (646 and 647 of 647 craft in 200 sampled fleets). Only the generator role takes extra reactors. The statement above about where reactors are fitted, and the estimate of shots that rests on it, are wrong; the proposal to add them to AI fleets is already in place. The match results were measured with the real fleets and stand.
+1. **Energy.** Hulls generate nothing. The AI fits one reactor and one battery on every craft that can pay for them and a weapon (646 and 647 of 647 craft in 200 sampled fleets); only the generator role takes extra reactors. A C1 cannon shot costs 16.
 2. **Distance.** In samples of armed craft, the nearest enemy was beyond their longest weapon range 77 % of the time (mean distance about 1,290; C1 cannon range 450; default evaluation radius 1,000).
 3. **Win rule.** A side with no craft able to shoot has not lost until every craft is destroyed. 8 of the 57 capped battles ended with exactly one side in that state.
 
@@ -88,8 +86,8 @@ A wasted cycle is a craft's first decision of a thinking cycle that places no ta
 | screenMarking | 851 | 100 % | placeCoverMarker never finds anything |
 | supplyRestock | 32 | 100 % | not looked into |
 
-**Possible defects, not investigated:** screenMarking, intercept, supplyMarking and supplyRestock win and almost never do anything. Their goal factors probably need softer copies of the tasks' blocking factors (spec 4), or a planner is at fault. Check this before tuning numbers for these roles.
+**Possible defects, not investigated:** screenMarking, intercept, supplyMarking and supplyRestock win and almost never do anything. Their goal factors probably need softer copies of the tasks' blocking factors, or a planner is at fault. Check this before tuning numbers for these roles.
 
 ## Limits
 
-AI fleets only, one seed series of 60, fleets of about 3 craft. A change to AI fleet building (fitting reactors and batteries) was not tested.
+AI fleets only, one seed series of 60, fleets of about 3 craft. Changes to AI fleet building were not tested.

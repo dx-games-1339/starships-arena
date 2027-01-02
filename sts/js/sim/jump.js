@@ -1,4 +1,4 @@
-/* Jumps (spec 9.2). Kept but unused (plan decision D12): nothing in the game starts a jump; the tests call beginJump directly.
+/* Jumps (spec 9.2). Kept but unused (DECISIONS D12): nothing in the game starts a jump; the tests call beginJump directly.
    Pure: all randomness from world.random(). world.js moveCraft calls stepJump, setCondition calls cancelJump.
    Draws when a jump starts: 2 (angle, distance) for every shot in flight at the craft that would have hit. */
 (function (root) {
@@ -9,7 +9,7 @@
   const TWO_PI = Math.PI * 2;
 
   // ---------- jump (spec 9.2) ----------
-  /** In-flight shots at a craft that is starting to jump become huge misses: they leave from where they are and end far from the craft. */
+  /** In-flight shots at a craft that is starting to jump, or was taken aboard (hangar.js), become huge misses: they leave from where they are and end far from the craft. */
   function redirectShots(world, c) {
     const m = STS.data.rules.projectile.hugeMiss;
     for (const p of world.projectiles) {
@@ -27,9 +27,9 @@
     const hull = c.hullDef, prep = Math.round(hull.jump.prepTime / world.dt);
     if (c.dest) { c.dest = null; world.events.emit('MoveCancelled', { craftId: c.id, reason: 'jump' }); }
     c.speed = 0; c.vx = 0; c.vy = 0;
-    sim.disarm(c);
+    sim.disarm(world, c, 'jump');
     c.heading = Math.atan2(dest.y - c.y, dest.x - c.x);
-    c.jump = { phase: 'prep', from: { x: c.x, y: c.y }, to: { x: dest.x, y: dest.y }, dist: d, speed: STS.rules.jumpSpeed(world.diagonal),
+    c.jump = { phase: 'prep', from: { x: c.x, y: c.y }, to: { x: dest.x, y: dest.y }, dist: d, speed: STS.rules.jumpSpeed(),
       startedTick: world.tick, startedAt: world.time, flightTick: world.tick + prep, flightAt: (world.tick + prep) * world.dt };
     redirectShots(world, c);
     world.events.emit('JumpStarted', { craftId: c.id, from: c.jump.from, to: c.jump.to, dist: d, prepTime: prep * world.dt, flightAt: c.jump.flightAt });

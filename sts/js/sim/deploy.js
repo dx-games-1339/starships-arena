@@ -79,7 +79,7 @@
     return crafts.map((c, i) => Object.assign({ id: c.id, hull: c.hull, heading }, roundPt({ x: pts[i].x, y: zone.y + zone.h - (pts[i].y - zone.y) })));
   }
 
-  /** The step 6 stand-in fleet for an AI opponent (kept as the fallback when STS.ai is not loaded; the AI of step 15 replaced it): the template craft the budget pays for, in order. When the equipped craft no longer
+  /** The stand-in fleet for an AI opponent (kept as the fallback when STS.ai is not loaded; the AI replaced it): the template craft the budget pays for, in order. When the equipped craft no longer
       fits, the bare hull is tried before stopping, so any legal budget (at least one hull) gets at least one craft. */
   function placeholderFleet(budget) {
     const T = D().deploy.aiPlaceholder, out = [], limit = Math.min(T.maxCount, D().rules.maxFleet);
@@ -98,9 +98,9 @@
   /** A 32-bit number from text (the default AI seed when the caller gives none: the same match always gets the same AI fleet). */
   const hashText = text => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return h >>> 0; };
 
-  /** Start a deployment. Every human places their own fleet in turn; an AI player gets its own fleet (STS.ai, step 15) and is placed automatically.
+  /** Start a deployment. Every human places their own fleet in turn; an AI player gets its own fleet (STS.ai) and is placed automatically.
       opts.seed (a 32-bit number) decides the AI fleets and positions; the deploy screen passes a fresh one per match. Without it the seed comes from the match itself.
-      An AI player whose roster was passed in `fleets` keeps it (it is placed by the AI too). Without STS.ai loaded the step 6 placeholder fleet is the fallback. */
+      An AI player whose roster was passed in `fleets` keeps it (it is placed by the AI too). Without STS.ai loaded the placeholder fleet is the fallback. */
   function createDeployment(match, fleets, map, opts) {
     const rosters = {}, placements = {}, ready = {}, key = JSON.stringify({ match, fleets });
     const seed = opts && opts.seed != null ? opts.seed >>> 0 : hashText(key);
@@ -178,7 +178,7 @@
     return Object.assign({}, dep, { stage: 'place', active: dep.active + 1, selected: null });
   }
 
-  /** The data combat starts from (step 7 reads it from STS.state.battle). null until everybody is ready.
+  /** The data combat starts from (the combat screen reads it from STS.state.battle). null until everybody is ready.
       crafts keep roster order per player; a craft's authority is in its config. Craft ids are unique across the match ("p1-c3"). */
   function buildBattle(match, map, dep) {
     if (dep.stage !== 'done' || match.players.some(p => !dep.ready[p.id])) return null;
@@ -187,11 +187,11 @@
       const src = dep.rosters[p.id].find(c => c.id === pl.id);
       crafts.push({
         id: p.id + '-' + pl.id, craftId: pl.id, owner: p.id, team, rosterIndex: i,
-        hull: src.hull, equipment: src.equipment.slice(), config: STS.fleet.copyConfig(src.config),
-        x: pl.x, y: pl.y, heading: pl.heading, placeholder: p.kind === 'ai' && /^a\d+$/.test(pl.id)   // only the step 6 stand-in fleet (ids a1, a2, ...) counts as a placeholder
+        hull: src.hull, equipment: src.equipment.slice(), ...(src.placement ? { placement: src.placement.slice() } : {}), config: STS.fleet.copyConfig(src.config),
+        x: pl.x, y: pl.y, heading: pl.heading, placeholder: p.kind === 'ai' && /^a\d+$/.test(pl.id)   // only the stand-in fleet (ids a1, a2, ...) counts as a placeholder
       });
     }));
-    const roles = STS.mind.library.usedBy(crafts.map(c => c.config));      // the added roles the battle needs (F3)
+    const roles = STS.mind.library.usedBy(crafts.map(c => c.config));      // the added roles the battle needs
     return {
       ...(roles.length ? { roles } : {}),
       mapId: map.id, width: map.width, height: map.height, diagonal: Math.hypot(map.width, map.height),

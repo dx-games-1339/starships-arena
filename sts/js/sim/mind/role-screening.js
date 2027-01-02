@@ -1,5 +1,4 @@
-/* Combat: Screening (plan steps S39 cover, S40 intercept; spec 4.2, Appendix C screenMovement, screenMarking and intercept, Appendix D;
-   demo guardEvaluation, ownGuardZone, interceptAssetOf, interceptState, INPUTS, ACTIONS). A screening craft marks a Cover zone near a
+/* Combat: Screening (goals screenMovement, screenMarking and intercept). A screening craft marks a Cover zone near a
    high value ally and stays in it, and meets an approaching enemy before it can hit that ally. Goals, tasks and every number are data. Pure. */
 (function (root) {
   'use strict';
@@ -8,9 +7,9 @@
   const me = ctx => ctx.world.byId.get(ctx.craft.id);
 
   /** Allies (views) above the craft's high value threshold are candidates. One can take another guard while the values of its live
-      Cover markers total at most its cost x this craft's overguarding; the most expensive open one wins, the first on a tie.
+      Cover markers total at most its cost x this craft's overguarding; the best scored open one (by cost as shipped) wins, the first on a tie.
       A craft with a live Cover marker of its own is already guarding and gets no new target. */
-  function guardEvaluation(world, craft, allies) {
+  function guardEvaluation(world, craft, allies, ctx = { world, me: craft, craft: { id: craft.id, pos: [craft.x, craft.y] } }) {
     const { highValueThreshold, overguarding } = craft.mind.settings;
     const live = world.markers.filter(m => m.type === 'cover' && m.side === craft.team && world.tick < m.deadlineTick);
     const guarding = live.some(m => m.craftId === craft.id);
@@ -18,11 +17,19 @@
       const covered = live.filter(m => m.targetId === a.id).reduce((n, m) => n + (m.value || 0), 0), limit = a.cost * overguarding;
       return { id: a.id, pos: a.pos, cost: a.cost, covered, limit, open: covered <= limit };
     });
-    const winner = guarding ? null : candidates.filter(c => c.open).reduce((b, c) => (!b || c.cost > b.cost ? c : b), null);
+    const winner = guarding ? null : bestAsset(ctx, 'placeCoverMarker', candidates.filter(c => c.open));
     return { candidates, guarding, winner };
   }
+  /** The ally the candidate factors of the role's marker task score highest; the shipped task's where the role has none. */
+  function bestAsset(ctx, type, list) {
+    const craft = ctx.me || me(ctx), d = mind.data();
+    const id = d.roleGoals[craft.config.role].flatMap(g => mind.defOf(craft, 'g', g).tasks)
+      .find(t => mind.defOf(craft, 't', t).action.type === type) || (type === 'placeCoverMarker' ? type : 'interceptionMarker');
+    const { best } = mind.scoreChoices(mind.defOf(craft, 't', id).action.candidateFactors, ctx, list, d.actionOwners[id] || id);
+    return best ? list.find(a => a.id === best.id) : null;
+  }
   /** Worked out once per thinking cycle and kept on its view of the craft, which every goal and task context shares. */
-  const guardTarget = ctx => (ctx.craft.guard || (ctx.craft.guard = guardEvaluation(ctx.world, me(ctx), ctx.allies))).winner;
+  const guardTarget = ctx => (ctx.craft.guard || (ctx.craft.guard = guardEvaluation(ctx.world, me(ctx), ctx.allies, ctx))).winner;
 
   const covers = ctx => ctx.markers.filter(m => m.type === 'cover');
   /** The craft's own Cover marker with the border closest to p, and the distance to that border (negative inside). */
@@ -54,19 +61,19 @@
     return plan;
   }
 
-  // ---------- intercept (plan step S40) ----------
-  /** The ally to intercept for: the target of the craft's own live Cover marker (wherever it is on the map), else the most expensive
-      ally in the radius above the high value threshold, covered or not (the first on a tie). demo: interceptAssetOf */
+  // ---------- intercept ----------
+  /** The ally to intercept for: the target of the craft's own live Cover marker (wherever it is on the map), else the best scored
+      ally in the radius above the high value threshold, covered or not (the first on a tie). */
   function interceptAsset(ctx) {
     const { world, craft } = ctx;
     const marked = world.markers.filter(m => m.type === 'cover' && m.craftId === craft.id && m.side === craft.team && world.tick < m.deadlineTick)
       .map(m => ctx.crafts.find(o => o.id === m.targetId)).find(Boolean);      // a destroyed target has no view
     if (marked) return marked;
     guardTarget(ctx);                                                         // fills ctx.craft.guard
-    return ctx.craft.guard.candidates.reduce((b, c) => (!b || c.cost > b.cost ? c : b), null);
+    return bestAsset(ctx, 'placeInterceptionMarker', ctx.craft.guard.candidates);
   }
 
-  /** What the Intercept goal and its tasks read (spec 4.2; demo interceptState). asset: { id, pos, cost } or null; enemies: views.
+  /** What the Intercept goal and its tasks read. asset: { id, pos, cost } or null; enemies: views.
       threat is 0 with the enemy closest to the asset at the evaluation radius and 1 with it at W, the longest enemy weapon range;
       it is 1 at once when an armed enemy reaches min(its distance to the asset, radius). null without an asset or an enemy.
       star: the enemy with range W closest to the asset. marker: the newest known Interception marker assigned to the asset. */

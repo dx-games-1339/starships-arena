@@ -1,5 +1,5 @@
-/* Decision engine, core. Plan step S17: access to the generated decision data (checked by validate.js). Step S19: curve, registries, the factor
-   evaluator (spec 5, demo lines 1442 to 1534) and roleStatus. Pure: no DOM, no random numbers. */
+/* Decision engine, core. Access to the decision data (checked by validate.js). Also the curve, registries, the factor
+   evaluator and roleStatus. Pure: no DOM, no random numbers. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {};
@@ -11,7 +11,7 @@
   /** Signed distance from a point to the border of a marker's area: negative inside. */
   const borderDistance = (pos, marker) => dist(pos, marker.pos) - marker.range;
 
-  /** Piecewise linear over [[x, y], ...] sorted by x, clamped to the end values (demo: curve). */
+  /** Piecewise linear over [[x, y], ...] sorted by x, clamped to the end values. */
   function curve(points, x) {
     if (x <= points[0][0]) return points[0][1];
     const n = points.length - 1;
@@ -22,7 +22,7 @@
     }
   }
 
-  // ---------- registries (spec 0.2): the data names inputs, sets, planners and cancel rules; an unknown name is an error ----------
+  // ---------- registries: the data names inputs, sets, planners and cancel rules; an unknown name is an error ----------
   const registries = { inputs: {}, sets: {}, planners: {}, cancels: {} };
   const singular = kind => kind.slice(0, -1);
   /** Adds entries and returns a function that takes exactly these out again. An input is { type: 'bool'|'number', read(ctx, args) }. */
@@ -47,7 +47,9 @@
     flat(f, ctx, { add, subj }) {
       const truth = !!readInput(f.input, f.args, ctx), why = { input: f.input, truth, not: !!f.not, rule: f.value };
       if (f.scaleBy) { why.scaleBy = f.scaleBy; why.by = readInput(f.scaleBy, null, ctx); }
-      if (truth !== !!f.not) add(f.scaleBy ? f.value * why.by || 0 : f.value, subj, why); else if (f.showNa) add(0, Object.assign({ na: true }, subj), why);
+      const when = STS.mind.factorWhen && STS.mind.factorWhen[f.input];
+      if (when) why.when = when(key => String(STS.mind.num(ctx.me, key)));
+      add(truth === !!f.not ? 0 : f.scaleBy ? f.value * why.by || 0 : f.value, subj, why);
     },
     perObject(f, ctx, { add, origin }) {
       for (const o of queryObjects(f.query, ctx)) {
@@ -60,7 +62,7 @@
     countZero(f, ctx, { add, subj, origin }) {
       let objs = queryObjects(f.query, ctx);
       if (f.within != null) objs = objs.filter(o => dist(origin, o.pos) <= f.within);
-      if (!objs.length) add(f.value, subj, { query: f.query, within: f.within, rule: f.value });
+      add(objs.length ? 0 : f.value, subj, { query: f.query, within: f.within, rule: f.value, found: objs.length });
     },
     curve(f, ctx, { add, origin }) {
       for (const o of queryObjects(f.query, ctx)) {
@@ -71,11 +73,15 @@
     // signed distance to each marked area, times the marker's value; only the strongest counts, so overlapping areas do not stack
     areaCurve(f, ctx, { add, origin }) {
       let best = null;
-      for (const m of queryObjects(f.query, ctx)) {
+      const areas = queryObjects(f.query, ctx);
+      // outsideOnly: the curve measures the way to a border from outside; strictly inside any of the areas it adds 0
+      const within = f.outsideOnly ? areas.find(m => borderDistance(origin, m) < 0) : null;
+      for (const m of within ? [] : areas) {
         const d = borderDistance(origin, m), v = curve(f.points, d) * m.value;
         if (v !== 0 && (!best || Math.abs(v) > Math.abs(best.v))) best = { v, m, d };
       }
-      if (best) add(best.v, { objectId: best.m.id, dist: best.d }, { query: f.query, who: best.m.id, points: f.points, x: best.d, scale: best.m.value, range: best.m.range });
+      if (within) best = { v: 0, m: within, d: borderDistance(origin, within) };
+      if (best) add(best.v, { objectId: best.m.id, dist: best.d }, { query: f.query, who: best.m.id, points: f.points, x: best.d, scale: best.m.value, range: best.m.range, inside: !!within });
     },
     curveOf(f, ctx, { add, subj }) {
       const m = readInput(f.input, f.args, ctx), why = { input: f.input, points: f.points, x: m };
@@ -95,9 +101,14 @@
     bestOf(f, ctx, { add }) {
       const scored = queryObjects(f.query, ctx).map(o => Object.assign({ o }, evaluate(f.factors, Object.assign({}, ctx, {
         candidate: o, distToCandidate: dist(ctx.craft.pos, o.pos), subjectId: o.id, keyBase: ctx.keyBase && ctx.keyBase + '/' + f.id + '/factors' }))));
-      if (!scored.length) return;
+      // with nothing to score, the nested factors are still listed, each adding 0
+      if (!scored.length) {
+        for (const n of f.factors) add(0, { id: f.id + '.' + n.id, label: n.label }, n.kind === 'flat'
+          ? { kind: 'flat', input: n.input, truth: false, not: !!n.not, rule: n.value } : { kind: 'none', query: f.query });
+        return;
+      }
       const best = scored.reduce((b, x) => (x.total > b.total + EPS ? x : b));
-      ctx.bestObject = best.o;                         // the goal target of the winning goal (spec 4)
+      ctx.bestObject = best.o;                         // the goal target of the winning goal
       const totals = scored.map(x => ({ id: x.o.id, total: x.total }));
       if (ctx.collect) ctx.collect.push({ id: f.id, label: f.label, candidates: scored.map(x => ({ id: x.o.id, dist: dist(ctx.craft.pos, x.o.pos), total: x.total, best: x === best, lines: x.lines })) });
       add(0, { label: f.label + ': ' + best.o.id + ' (' + scored.length + ' scored)', objectId: best.o.id, dist: dist(ctx.craft.pos, best.o.pos) }, { query: f.query, who: best.o.id, totals });
@@ -115,7 +126,7 @@
     }
   };
 
-  /** Contribution lines and their sum for a factor list (spec 5). ctx: craft (view), me (the craft, for its constants), point?, candidate?,
+  /** Contribution lines and their sum for a factor list. ctx: craft (view), me (the craft, for its constants), point?, candidate?,
       subjectId?, keyBase? (config key of the list, e.g. 'g:basicAttack/factors'), custom? (a user-made task: no cap), collect? (bestOf detail).
       Distances are measured from ctx.point when a sample point is scored, else from the craft. */
   function evaluate(factors, ctx) {
@@ -126,12 +137,17 @@
         { why: Object.assign({ kind: f.kind, from: ctx.point ? 'the point' : 'the craft', key }, why) }));
       if (!has(FACTOR_KINDS, f.kind)) throw new Error('unknown factor kind ' + f.kind);
       FACTOR_KINDS[f.kind](f, ctx, { add, subj, origin });
+      // a factor over objects that found none is listed too, adding 0
+      if (lines.length === from) add(0, subj, { kind: 'none', query: f.query });
       // the cap is on one factor's sum (a per-object factor as a whole), shown as its own line
       if (!ctx.custom && f.kind !== 'bestOf' && !data().uncappedFactors.includes(f.id)) {
         const total = sumLines(lines.slice(from)), limit = STS.mind.num(ctx.me, 'c:maxFactor');
         if (Math.abs(total) > limit) add(Math.sign(total) * limit - total, { label: f.label + ' (capped at ' + limit + ')' }, { kind: 'cap', raw: total, limit });
       }
       if (f.weight != null && f.weight !== 1) for (const l of lines.slice(from)) { l.value = l.value * f.weight || 0; l.why.weight = f.weight; }
+      // waivedWhen: while that is true, a factor that would count against does not count at all
+      if (f.waivedWhen && sumLines(lines.slice(from)) < 0 && readInput(f.waivedWhen, null, ctx))
+        for (const l of lines.slice(from)) { l.value = 0; l.why.waived = f.waivedWhen; }
     }
     return { lines, total: sumLines(lines) };
   }
@@ -139,7 +155,7 @@
   // ---------- which names a role needs and which are not there yet ----------
   function namesIn(node, out) {
     if (!node || typeof node !== 'object') return;
-    for (const k of ['input', 'scaleBy']) if (typeof node[k] === 'string') out.inputs.add(node[k]);
+    for (const k of ['input', 'scaleBy', 'waivedWhen']) if (typeof node[k] === 'string') out.inputs.add(node[k]);
     for (const k of ['query', 'candidates']) if (typeof node[k] === 'string') out.sets.add(node[k]);
     if (node.action) out.planners.add(node.action.type);
     for (const c of node.cancelWhen || []) out.cancels.add(c.id);

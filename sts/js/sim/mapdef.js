@@ -34,12 +34,12 @@
     return { ok: !errors.length, errors };
   }
 
-  /** The areas that contain the point (x, y), edge included. Used by the visibility rules in step 13. */
+  /** The areas that contain the point (x, y), edge included. Used by the visibility rules. */
   function areasAt(map, x, y) {
     return map.areas.filter(a => Math.hypot(x - a.x, y - a.y) <= a.r);
   }
 
-  /** Default #7: the two deployment zones sit on opposite short edges. Rectangles { player, x, y, w, h } with (x, y) the bottom-left corner.
+  /** The two deployment zones sit on opposite short edges. Rectangles { player, x, y, w, h } with (x, y) the bottom-left corner.
       Player 0 gets the left (or bottom) edge. The first version has two factions. */
   function deploymentZones(map) {
     if (map.zones) return map.zones;                                  // a scenario map has its own
@@ -65,7 +65,7 @@
   /** The direction a zone's craft face at the start: towards the other zone. Radians, 0 = east. */
   const startHeading = (map, player) => map.width >= map.height ? (player === 0 ? 0 : Math.PI) : (player === 0 ? Math.PI / 2 : -Math.PI / 2);
 
-  /** FNV-1a with a final mix, 0 <= result < 1 (demo: hashUnit). */
+  /** FNV-1a with a final mix, 0 <= result < 1. */
   function hashUnit(text) {
     let h = 2166136261;
     for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }

@@ -1,4 +1,4 @@
-/* Gas cloud looks (step 13): puffs drifting with the wind. Visual only; the rules are in sim/environment.js. Asteroids are in asteroids.js.
+/* Gas cloud looks: puffs drifting with the wind. Visual only; the rules are in sim/environment.js. Asteroids are in asteroids.js.
 
    const env = STS.view.createEnvironmentFx()
    env.setMap(gasList)     after buildMap: the gas puff lists

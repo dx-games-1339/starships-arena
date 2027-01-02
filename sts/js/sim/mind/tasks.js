@@ -1,7 +1,7 @@
-/* Task queues per component: placement, starting, cancel rules (plan step S26; spec 4.1; demo placeTask, upkeepTasks, CANCELS).
+/* Task queues per component: placement, starting, cancel rules.
    Only the first task of a queue runs. Deadlines and cancel rules are checked for every queued task, offline craft included.
    A head task the craft cannot carry out at the moment stays queued, not started, and is tried again every tick (D29).
-   A started task only orders actions, owned by its uid (plan step S44e; docs/ed/ACTIONS.md); sim/actions.js drives the devices.
+   A started task only orders actions, owned by its uid (docs/ed/ACTIONS.md); sim/actions.js drives the devices.
    It ends when its actions do (rule 6); a task without an action (holding) ends by its cancel rules and deadline only. */
 (function (root) {
   'use strict';
@@ -16,18 +16,19 @@
   /** How a payload kind is applied when its task reaches the head of its queue. false = it cannot be carried out. */
   const starters = {
     move: (world, craft, inst) => order(world, craft, inst, 'move', { x: inst.payload.point[0], y: inst.payload.point[1] }),
+    keepDistance: (world, craft, inst) => order(world, craft, inst, 'keepDistance', { targetId: inst.payload.targetId, distance: inst.payload.distance }),
     hold: (world, craft) => { sim.actions.hold(world, craft.id); return true; },
     power: (world, craft, inst) => order(world, craft, inst, inst.payload.mode === 'on' ? 'switchOn' : 'switchOff', { partIds: inst.payload.componentIds }),
     marker: (world, craft, inst) => {                                        // carried out at once
       const p = inst.payload;
-      return order(world, craft, inst, 'placeMarker', Object.assign({}, p, { x: p.point[0], y: p.point[1] }));
+      return order(world, craft, inst, 'placeMarker', Object.assign({}, p, p.point && { x: p.point[0], y: p.point[1] }));   // no point: a marker on a craft
     },
   };
 
   /** The craft's own state keeps it from carrying out this task for now. Anything else that stops a start cancels the task. */
   function blocked(world, craft, inst) {
     const kind = inst.payload.kind, offline = sim.isOffline(world, craft);
-    if (kind === 'move') return offline || !!craft.jump || !craft.systems.engines;
+    if (kind === 'move' || kind === 'keepDistance') return offline || !!craft.jump || !craft.systems.engines;
     if (kind === 'attack') return offline || !!craft.jump || !craft.systems.weapons;
     if (kind === 'hold') return craft.systems.engines && (offline || !!craft.jump);   // without engines it already holds
     return offline;                                                                  // power, marker
@@ -58,8 +59,8 @@
     const list = craft.mind.tasks[inst.component], i = list.indexOf(inst);
     if (i < 0) return false;
     list.splice(i, 1);
-    const ended = craft.mind.ended;                                            // kept for the history (S46c), as many as traces
-    ended.push({ tick: world.tick, taskId: inst.taskId, component: inst.component, reason });
+    const ended = craft.mind.ended;                                            // kept for the history, as many as traces
+    ended.push({ tick: world.tick, taskId: inst.taskId, component: inst.component, orders: inst.orders, payload: inst.payload, reason });
     if (ended.length > mind.data().traceLimit) ended.shift();
     world.events.emit('TaskEnded', { craftId: craft.id, taskId: inst.taskId, uid: inst.uid, component: inst.component, reason });
     const planner = mind.registries.planners[inst.action];                     // what reaching the goal brings (role-supply.js)
@@ -85,13 +86,19 @@
   function componentOf(craft, slot) {
     const [kind, id] = slot.split(':');
     if (kind === 'move') return 'hull';
-    const g = id != null && mind.groupsOf(craft).find(x => x.kind === kind && (x.weapon || x.conv).id === id);
+    const g = id != null && mind.groupsOf(craft).find(x => x.kind === kind && x.devices.some(d => d.id === id));
     return g ? 'weaponGroup:' + g.id : kind;
   }
   /** D33: a manual order ends every task of its component, head and queued, without starting the next. */
   sim.actions.hooks.manual = (world, craft, slot) => {
     if (!craft.mind) return;
     for (const inst of (craft.mind.tasks[componentOf(craft, slot)] || []).slice()) endTask(world, craft, inst, 'replaced', true);
+  };
+
+  /** What a task ordered, one entry per slot; kept after the actions are gone, for the task queue. */
+  sim.actions.hooks.ordered = (world, craft, a) => {
+    const inst = craft.mind && Object.values(craft.mind.tasks).flat().find(x => x.uid === a.owner);
+    if (inst) (inst.orders = inst.orders || {})[a.slot] = { type: a.type, params: a.params };
   };
 
   /** Hits count for the running attack task of the group that fired; a task's actions ending end it. */
@@ -101,7 +108,7 @@
     world.events.on('ProjectileArrived', ev => {
       const c = world.byId.get(ev.shooterId);
       if (!ev.hit || !c || !c.mind) return;
-      const g = mind.groupsOf(c).find(x => x.kind === 'weapon' && x.weapon.id === ev.weaponId);
+      const g = mind.groupsOf(c).find(x => x.kind === 'weapon' && x.devices.some(d => d.id === ev.weaponId));
       const inst = g && (c.mind.tasks['weaponGroup:' + g.id] || [])[0];
       if (inst && inst.payload.targetId === ev.targetId) inst.hits++;
     });
@@ -117,7 +124,10 @@
   function placeTask(world, craft, def, component, payload) {
     listen(world);
     const list = craft.mind.tasks[component] = craft.mind.tasks[component] || [];
-    const ended = def.replaces ? list.slice() : [];
+    // A new order on a living target also takes the place of this craft's orders on a counted-dead one that it is shooting (D90)
+    const dead = id => mind.countedDead(world, craft.team, id);
+    const leaves = payload.kind === 'attack' && !!list.length && dead(list[0].payload.targetId) && !dead(payload.targetId);
+    const ended = def.replaces ? list.slice() : leaves ? list.filter(o => dead(o.payload.targetId)) : [];
     for (const old of ended) dequeue(world, craft, old, 'replaced');
     const sec = def.deadline === 'default' ? craft.mind.settings.defaultTaskDeadline : def.deadline;
     const inst = { uid: ++craft.mind.uid, role: craft.mind.role, radius: craft.mind.settings.evaluationRadius, taskId: def.id, component, payload, action: def.action && def.action.type, cancelWhen: (def.cancelWhen || []).map(c => Object.assign({}, c)),
@@ -125,6 +135,8 @@
       groupId: component.startsWith('weaponGroup:') ? component.split(':')[1] : null };
     list.push(inst);
     world.events.emit('TaskPlaced', { craftId: craft.id, taskId: inst.taskId, uid: inst.uid, component });
+    const planner = mind.registries.planners[inst.action];
+    if (planner && planner.placed) planner.placed(world, craft, inst);     // at the decision itself, also if the task has to wait
     startHead(world, craft, component);
     for (const old of ended) release(world, craft, old, 'replaced');       // after the new orders (rule 1)
     return { inst, ended };
@@ -145,7 +157,8 @@
   const target = (world, inst) => { const t = world.byId.get(inst.payload.targetId); return t && t.condition !== 'destroyed' ? t : null; };
   mind.registerCancels({
     hitsByGroup: { reason: 'completed', test: (inst, craft, world, args) => inst.hits >= args.n },
-    targetGone: { reason: 'cancelled', test: (inst, craft, world) => !target(world, inst) },
+    targetGone: { reason: 'cancelled', test: (inst, craft, world) => {
+      const t = target(world, inst); return !t || (t.team === craft.team && !mind.suppliable(t)); } },
     targetOutsideRadius: { reason: 'cancelled', test: (inst, craft, world) => {
       const t = target(world, inst); return !!t && Math.hypot(t.x - craft.x, t.y - craft.y) > inst.radius; } },
     recharged: { reason: 'completed', test: (inst, craft) => energy(craft) >= mind.numAs(craft, inst.role, 'c:energyResume') },

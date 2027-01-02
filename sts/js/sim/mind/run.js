@@ -1,4 +1,4 @@
-/* Craft thinking in an autonomous world (plan step S30). The thinking clock marks a craft due; after the tick's other work
+/* Craft thinking in an autonomous world. The thinking clock marks a craft due; after the tick's other work
    the due craft think in battle order. */
 (function (root) {
   'use strict';

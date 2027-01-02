@@ -6,7 +6,12 @@
   "scripts": {
     "test": "node tools/test.js",
     "balance": "node tools/balance.js --help",
-    "serve": "python3 -m http.server 8080 --directory sts"
+    "role-lab": "node tools/role-lab.js",
+    "role-audit": "node tools/role-audit.js",
+    "sensing": "node tools/sensing.js",
+    "roles": "node tools/roles.js",
+    "projectiles": "node tools/projectiles.js",
+    "serve": "node tools/projectiles.js && python3 -m http.server 8080 --directory sts"
   },
   "engines": { "node": ">=18" }
 }

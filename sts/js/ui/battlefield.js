@@ -1,5 +1,5 @@
 /* Battlefield preview screen (#/battlefield or #/battlefield/<mapId>): shows a map with ships so the renderer can be tried out.
-   Step 6 reuses the renderer for deployment. Ships come from the launched fleets if there are any, otherwise from a sample fleet. */
+   Deployment reuses the renderer. Ships come from the launched fleets if there are any, otherwise from a sample fleet. */
 (function () {
   'use strict';
   const { h } = STS.ui;

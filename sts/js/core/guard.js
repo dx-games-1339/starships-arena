@@ -1,4 +1,4 @@
-/* Error guard (step 16). Loaded first, before anything else, so a failure anywhere still reaches the player as a plain message instead of a silent dead page.
+/* Error guard. Loaded first, before anything else, so a failure anywhere still reaches the player as a plain message instead of a silent dead page.
    It never changes game behaviour: it listens for uncaught errors, unhandled promise rejections and scripts that fail to load, keeps a short log, and shows one
    dismissible banner (role="alert") with the way out: Back to menu, Reload.
 

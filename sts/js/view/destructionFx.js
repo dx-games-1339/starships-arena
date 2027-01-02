@@ -1,16 +1,16 @@
-/* Combat effects, part 2b (step 12): destruction, ported from the reference arena (scaling_arena_v12): "DESTRUCTION" blasts, wreckage, thrown pieces and the lens
+/* Combat effects, part 2b: destruction, ported from the reference arena (scaling_arena_v12): "DESTRUCTION" blasts, wreckage, thrown pieces and the lens
    distortion pass (3958-4124, 4944-5243), danger zones and disintegration (5244-5489) and the Reactor Bloom (4057 on, 5529-5695). Driven by effects.js from simulation
    events only; nothing here decides gameplay and the reference's own distance tests and craft behaviour are not used. Needs three.js r128.
      blast        a craft destroyed by a hull hit (CraftExploded kind 'explosion'): white flash, a fireball that cools, stretched sparks, flat shock ring, a light, three
                   distortion spheres, static burning wreckage (one piece per cuboid plus 20 %) and a few small glowing pieces thrown out that slow to a stop with a trail
      zone rings   a flat ring runs out to the small and the large danger zone radius that the simulation put in the event (explosions of both kinds)
      rays         a craft the explosion left Damaged gets random penetration rays from the blast centre (damageFx.zoneRays)
-     bloom        a Reactor Bloom (ConditionChanged to bloom). Phase 1 (rules.reactorBloom.active, 8 s): the craft is still a craft (it moves, fires, can be shot at); the shot that triggered
+     bloom        a Reactor Bloom (ConditionChanged to bloom). Phase 1 (rules.reactorBloom.active, 25 s): the craft is still a craft (it moves, fires, can be shot at); the shot that triggered
                   the bloom left a BLUE damage ray (damageFx.marks opts.blue: the same hole and ray as the orange ones, along the shot line); a blue light flickers on the craft.
                   Phase 2: ConditionChanged bloom -> destroyed with cause 'consumed' = the craft is ELIMINATED (the simulation stops it, it no longer fires, it is no target; no ordinary
-                  explosion): the hull, frozen where it stopped (s.fxGhost: no beacon, label, trail or picking), turns white-hot and dissolves into a ball of light (4 s) and charges (1.5 s).
+                  explosion): the hull, frozen where it stopped (s.fxGhost: no beacon, label, trail or picking), turns white-hot and dissolves into a ball of light (11 s) and charges (4 s).
                   Phase 3: CraftExploded kind 'bloom' = the reactor explosion: the ball swells and fades with the blue flash, a blue flat ring and the one big distortion shock wave
-                  (no fireball, no sparks, no wreckage). Phases follow rules.reactorBloom (fuse 13.5 = 8 + 4 + 1.5; active 8)
+                  (no fireball, no sparks, no wreckage). Phases follow rules.reactorBloom (fuse 40 = 25 + 11 + 4; active 25)
      disintegrate craft the bloom's small zone removed (CraftExploded.removed): a glowing front sweeps through the hull, blocky cells drop out, pieces and dust drift away, then it is gone
      lens         up to 40 distortion spheres in a screen-space pass (needs the post-processing scripts; without them a faint fresnel shell grows and fades instead)
    const dst = STS.view.createDestructionFx(kit, dmg)      kit as in damageFx plus { scene, camera, lensPass (or null), rm, flashes }
@@ -36,9 +36,9 @@
     const toWorld = (s, vL, out) => out.copy(vL).applyQuaternion(s.group.quaternion).add(s.group.position);
     const rotN = (s, n, out) => out.copy(n).applyQuaternion(s.group.quaternion);
     const shipCentre = (s, out) => out.set(s.group.position.x, HOVER + s.cy, s.group.position.z);
-    const su = s => s.Rb / D.refShip;
-    /** Explosion scale of a craft (visual only; the danger zones come from the simulation): destruction.explosionScale x the factor of the craft's hull size class. */
-    const xs = s => D.explosionScale * (D.classScale[s.spec.className] !== undefined ? D.classScale[s.spec.className] : 1);
+    /** Explosion scale of a craft (visual only; the danger zones come from the simulation): destruction.explosionScale x the hull's explosionScaling (1 for Constructor ships). Class and model size play no part. */
+    const xs = s => D.explosionScale * (STS.data.hulls[s.spec.id]?.explosionScaling ?? 1);
+    const xr = s => D.refShip * xs(s);                                          // the craft radius every explosion is sized for
     const HOT = new T.Color(0xfff2dc), EMBER = new T.Color(0xff3a08), WHITE = new T.Color(1, 1, 1), BLUE = new T.Color(B.color);
     const _wc = new T.Color(), _c1 = new V3(), _c2 = new V3(), _c3 = new V3(), _c4 = new V3(), _z = new V3(0, 0, 1);
     const fuse = () => STS.data.rules.reactorBloom.fuse;
@@ -47,8 +47,7 @@
     // ---- shared resources ----
     const unitBox = own(new T.BoxGeometry(1, 1, 1)), unitEdges = own(new T.EdgesGeometry(unitBox)), ringGeo = own(new T.PlaneGeometry(2, 2)), planeGeo = dmg.planeGeo;
     // The blast light and the bloom light are made up front, like the flash lights: adding a light later recompiles every lit material.
-    const blastLight = new T.PointLight(0xfff0c8, 0, 60, 1.6); scene.add(blastLight);
-    const rxLight = new T.PointLight(0x7fd8ff, 0, 14, 2); scene.add(rxLight);
+    const eventLight = new T.PointLight(0xfff0c8, 0, 60, 1.6); scene.add(eventLight);      // one light for explosions and Reactor Blooms: the stronger takes it
 
     function makeGlow(color) {
       const sp = new T.Sprite(new T.SpriteMaterial({ map: soft, color, transparent: true, blending: T.AdditiveBlending, depthWrite: false, depthTest: false, opacity: 0 }));
@@ -125,7 +124,7 @@ void main() {
       let best = null, bestW = 0;
       const ringsEnd = Math.max(D.rings[0].delay + D.rings[0].time, D.rings[1].delay + D.rings[1].time);
       for (let bi = blasts.length - 1; bi >= 0; bi--) {
-        const b = blasts[bi], t = b.t += dt, R = b.R, C = b.C, bu = R / D.refRadius, su_ = b.ship ? su(b.ship) : bu;
+        const b = blasts[bi], t = b.t += dt, R = b.R, C = b.C, bu = R / D.refRadius, su_ = b.ship ? xs(b.ship) : bu;
         // light: a hard flash that drops quickly into a lower, flickering fire glow (one shared light follows the strongest blast)
         const bl = M.blastLight(t, D.light); b.lightI = bl.intensity; b.lightC.setRGB(bl.r, bl.g, bl.b);
         if (b.lightI * bu > bestW) { bestW = b.lightI * bu; best = b; }
@@ -160,19 +159,19 @@ void main() {
           if (sk.trail && k < 0.7) { sk.acc += dt * 26; if (sk.acc > 6) sk.acc = 6; while (sk.acc >= 1) { sk.acc -= 1; spawn(sk.p, randDir().multiplyScalar(0.4 * bu), 0.22 * bu, 0.06 * bu, 0.3 + 0.25 * Math.random(), '#ffd780', true, 0.7, 2, 0, '#ff4a10'); } }
         }
         b.geo.setDrawRange(0, n * 2); b.geo.attributes.position.needsUpdate = b.geo.attributes.color.needsUpdate = true;
-        // the wreck burns: embers rise from each piece for a moment (big wrecks emit less per piece, so the total stays reasonable)
-        if (t < 1.8 && dt > 0) {
+        // the wreck burns: embers rise from each piece for a moment (big wrecks emit less per piece, so the total stays reasonable); not once the wreck is in a hangar
+        if (t < 1.8 && dt > 0 && !(b.ship && b.ship.d.aboard)) {
           const share = Math.min(1, 10 / Math.max(1, b.debris.length));
           for (const d of b.debris) {
             d.acc += dt * 22 * share * (0.5 + d.size / su_) * (1 - t / 1.8); if (d.acc > 6) d.acc = 6;
-            while (d.acc >= 1) { d.acc -= 1; sparkTrailPos.copy(d.pos).addScaledVector(randDir(), d.size * 0.8); spawn(sparkTrailPos, randDir().multiplyScalar(0.6 * su_), 0.45 * d.size + 0.2 * su_, 0.1 * su_, 0.5 + 0.4 * Math.random(), '#ffd27a', true, 0.8, 1.5, 0, '#ff4a10'); }
+            while (d.acc >= 1) { d.acc -= 1; sparkTrailPos.copy(d.pos).addScaledVector(randDir(), d.size * 0.8); spawn(sparkTrailPos, randDir().multiplyScalar(0.6 * su_ * Kat(d.pos)), 0.45 * d.size + 0.2 * su_, 0.1 * su_, 0.5 + 0.4 * Math.random(), '#ffd27a', true, 0.8, 1.5, 0, '#ff4a10'); }
           }
         }
         b.lenses.forEach((l, i) => { if (l.on) { l.t += dt; if (l.t >= lensCfg(i, b).time) l.on = false; } });
         if (t > 7 && t > ringsEnd && (!b.zone || t > Math.max(D.zoneRings.small.time, D.zoneRings.large.time)) && !b.lenses.some(l => l.on)) { releaseBlast(b); blasts.splice(bi, 1); }
       }
-      if (best) { blastLight.position.copy(best.C); blastLight.position.y += 0.4 * best.R; blastLight.color.copy(best.lightC); blastLight.intensity = best.lightI; blastLight.distance = 60 * Math.max(1, best.R / D.refRadius); }
-      else blastLight.intensity = 0;
+      if (best) { eventLight.position.copy(best.C); eventLight.position.y += 0.4 * best.R; eventLight.color.copy(best.lightC); eventLight.intensity = best.lightI; eventLight.distance = 60 * Math.max(1, best.R / D.refRadius); eventLight.decay = 1.6; }
+      else eventLight.intensity = 0;
     }
 
     // ================================================================ static wreckage (reference spawnWreck / stepWreck)
@@ -208,13 +207,41 @@ void main() {
       const mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.25, emissive: 0xff5a14, emissiveIntensity: 1 });
       const edgeMat = new T.LineBasicMaterial({ color: 0xff8a3a, transparent: true, blending: T.AdditiveBlending, depthWrite: false });
       const mesh = new T.Mesh(geo, mat), edges = new T.LineSegments(egeo, edgeMat); mesh.frustumCulled = edges.frustumCulled = false; group.add(mesh, edges);
-      const w = { group, geo, egeo, mat, edgeMat, haloMat, halos, centres, sizes, t: 0, owner: s };
+      const local = pieces.map(pc => new T.Matrix4().compose(new V3(pc.p.x, pc.p.y, pc.p.z), new T.Quaternion(pc.q.x, pc.q.y, pc.q.z, pc.q.w), new V3(pc.h.x * 2, pc.h.y * 2, pc.h.z * 2)));
+      const inverse = local.map(m => m.clone().premultiply(group.matrixWorld).invert());
+      mesh.userData.ship = s;                                     // picking (battlefield.js): the wreckage stands for its craft
+      const w = { mesh, group, geo, egeo, mat, edgeMat, haloMat, halos, centres, sizes, local, inverse, t: 0, owner: s, stored: false };
       wrecks.push(w); while (wrecks.length > WRECK_CAP) disposeWreck(wrecks.shift());
       stepWreck(w, 0);
       return w;
     }
+    /** The meshes of the wreckage on the map (not in a hangar); userData.ship is the craft each one was. */
+    const wreckMeshes = () => wrecks.filter(w => !w.stored).map(w => w.mesh);
+    /** For the miss rays: count(d, L) = the wreckage pieces the ray from `start` (unit d, length L) crosses. */
+    function wreckCounter(start, far) {
+      const UNIT = [{ c: { x: 0, y: 0, z: 0 }, h: { x: 0.5, y: 0.5, z: 0.5 } }], list = [];
+      for (const w of wrecks) {
+        if (w.stored) continue;
+        if (w.group.position.distanceTo(start) > far + 2 * (w.owner.Rb || 0) * D.wreck.spread) continue;
+        for (const inv of w.inverse) list.push({ o: start.clone().applyMatrix4(inv), m: new T.Matrix3().setFromMatrix4(inv) });
+      }
+      const ld = new V3();
+      return (d, L) => list.reduce((n, p) => { const hit = M.rayBoxes(UNIT, p.o, ld.copy(d).applyMatrix3(p.m)); return n + (hit && hit.tIn < L ? 1 : 0); }, 0);
+    }
+    /** A wreck taken into a hangar (d.aboard) leaves the map with its craft, and is laid down where the craft is released, with its new heading. It cools all the while.
+        The thrown pieces are loose debris: they stay. */
+    function carryWreck(w) {
+      const s = w.owner, stored = !!s.d.aboard;
+      if (stored === w.stored) return;
+      w.stored = stored; w.group.visible = !stored;
+      if (stored) return;
+      w.group.position.copy(s.group.position); w.group.quaternion.copy(s.group.quaternion); w.group.updateMatrixWorld(true);
+      const m4 = new T.Matrix4();
+      w.local.forEach((m, i) => { m4.multiplyMatrices(w.group.matrixWorld, m); w.centres[i].setFromMatrixPosition(m4); w.inverse[i].copy(m4).invert(); });
+    }
     function stepWreck(w, dt) {
       w.t += dt;
+      carryWreck(w);
       const WK = D.wreck, heat = M.wreckHeat(w.t, WK.cool, WK.resting), h = Math.min(1.4, heat);
       _wc.copy(EMBER).lerp(HOT, clamp((h - 0.35) / 0.9, 0, 1));                               // hotter = whiter
       w.mat.emissive.copy(_wc); w.mat.emissiveIntensity = WK.heat * h * 1.8;
@@ -237,20 +264,22 @@ void main() {
     }
     function spawnFlyers(s, C) {
       const F = D.flyers; if (!F.on) return;
-      const plan = M.flyerPlan(F, s.Rb * xs(s), Math.random); if (!plan.length) return;
+      const plan = M.flyerPlan(F, xr(s), Math.random); if (!plan.length) return;
       const group = new T.Group(); scene.add(group);
       const mat = new T.MeshStandardMaterial({ color: s.tint.clone().multiplyScalar(0.5), roughness: 0.8, metalness: 0.25, emissive: 0xff5a14, emissiveIntensity: 1 });
       const haloMat = new T.SpriteMaterial({ map: soft, color: 0xff7a2a, transparent: true, blending: T.AdditiveBlending, depthWrite: false, opacity: 0 });
       const items = [];
       for (const p of plan) {
         const mesh = new T.Mesh(unitBox, mat); mesh.scale.setScalar(p.hs * 2); mesh.position.copy(C); group.add(mesh);
+        const q = M.randomQuat(Math.random(), Math.random(), Math.random()); mesh.quaternion.set(q.x, q.y, q.z, q.w);   // turned once, at random: it does not spin
         const halo = new T.Sprite(haloMat); halo.position.copy(C); group.add(halo);
         const dir = randDir(); if (C.y + dir.y * p.v * F.stop * p.stopK / 3 < p.hs * 2) dir.y = Math.abs(dir.y);   // a piece that would end up under the floor is thrown upwards instead
-        items.push({ mesh, halo, hs: p.hs, dir, v0: p.v, T: F.stop * p.stopK, t: 0, C: C.clone(), rb: takeRibbon(), S: [], last: -1e9, hk: 0.8 + 0.4 * Math.random(), su: su(s) });
+        items.push({ mesh, halo, hs: p.hs, dir, v0: p.v, T: F.stop * p.stopK, t: 0, C: C.clone(), rb: takeRibbon(), S: [], last: -1e9, hk: 0.8 + 0.4 * Math.random(), su: xs(s) });
       }
       const fs = { group, mat, haloMat, items, owner: s }; flyerSets.push(fs);
       while (flyerSets.length > WRECK_CAP) disposeFlyerSet(flyerSets.shift());
     }
+    /** The thrown pieces, their glow and their trails are scaled by the effect scale K at each piece (view.kappa), read every frame. The distance they fly is not. */
     function stepFlyers(dt) {
       const F = D.flyers, WK = D.wreck;
       for (const fs of flyerSets) {
@@ -259,8 +288,9 @@ void main() {
           const fade = F.trail, interval = Math.max(0.03, fade / 198), moving = f.t < f.T;
           f.t += dt;
           f.mesh.position.copy(f.C).addScaledVector(f.dir, M.flyerDist(f.t, f.v0, f.T)); f.halo.position.copy(f.mesh.position);
+          const k = Kat(f.mesh.position); f.mesh.scale.setScalar(f.hs * 2 * k);
           const heat = 0.3 + 0.7 * Math.exp(-3 * f.t / WK.cool), h = Math.min(1.4, heat * f.hk * 1.2); mh = Math.max(mh, h);
-          f.halo.scale.setScalar(f.hs * 2 * (2.4 + 1.8 * h) * WK.halo);
+          f.halo.scale.setScalar(f.hs * 2 * (2.4 + 1.8 * h) * WK.halo * k);
           const S = f.S, r = f.rb; if (!r) continue;
           if (moving && f.t - f.last >= interval) { S.push({ p: f.mesh.position.clone(), t: f.t }); f.last = f.t; }
           if (!moving && S.length && S[S.length - 1].t < f.T) S.push({ p: f.mesh.position.clone(), t: f.T });   // close the trail exactly at the stop point
@@ -273,7 +303,7 @@ void main() {
             const sm = i < S.length ? S[i] : null, p = sm ? sm.p : f.mesh.position, kk = Math.min(1, (sm ? f.t - sm.t : 0) / fade);
             const a = sm ? S[Math.max(0, i - 1)].p : S[S.length - 1].p, b = i + 1 < S.length ? S[i + 1].p : f.mesh.position;
             _fcol.copy(_wc).lerp(EMBER, kk * 0.8);
-            look.ribVert(r, i, p, a, b, 0.5 * F.trailWidth * f.su * (1 - 0.5 * kk), _fcol, 0.9 * Math.pow(1 - kk, 1.5));
+            look.ribVert(r, i, p, a, b, 0.5 * F.trailWidth * f.su * k * (1 - 0.5 * kk), _fcol, 0.9 * Math.pow(1 - kk, 1.5));
           }
           look.ribFinish(r, n);
         }
@@ -297,14 +327,14 @@ void main() {
     }
     const lensPass = kit.lensPass || null, _lc = new V3();
     let lensLive = false;
-    function lensSlot(i, center, R, k, strength) {
+    function lensSlot(i, center, R, k, strength, fadePow, softness) {
       const D_ = camera.position.distanceTo(center); _lc.copy(center).project(camera);
-      const str = M.lensStrength(k, strength, D_, R, _lc.z < 1);
-      if (!lensPass) { const shell = lensShell(i); shell.position.copy(center); shell.visible = true; shell.scale.setScalar(R); shell.material.uniforms.uA.value = 0.5 * Math.pow(1 - k, 1.6) * strength; return false; }
+      const str = M.lensStrength(k, strength, D_, R, _lc.z < 1, fadePow);
+      if (!lensPass) { const shell = lensShell(i); shell.position.copy(center); shell.visible = true; shell.scale.setScalar(R); shell.material.uniforms.uA.value = 0.5 * Math.pow(1 - k, fadePow || 1.6) * strength; return false; }
       const u = lensPass.uniforms, ang = Math.asin(Math.min(0.995, R / Math.max(D_, 1e-3)));
       u.uC.value[i].set(_lc.x * 0.5 + 0.5, _lc.y * 0.5 + 0.5);
       u.uR.value[i] = Math.tan(ang) * camera.projectionMatrix.elements[5] * 0.5;           // in screen heights
-      u.uK.value[i] = str;
+      u.uK.value[i] = str; u.uS.value[i] = softness || 0;           // every slot is written: blasts keep a hard rim
       return true;
     }
     function updateLens() {
@@ -316,6 +346,10 @@ void main() {
         const l = b.lenses[i]; if (!l || !l.on || l.t < 0) continue;                       // not started yet (start delay) or finished
         const c = lensCfg(i, b), k = Math.min(1, l.t / c.time), R = M.lensRadius(k, b.R, c, b.rxMax, B);
         if (lensSlot(slot++, l.center, R, k, c.strength)) any = true;
+      }
+      for (const w of kit.waves ? kit.waves.list() : []) {                                   // the charging weapons' heat waves
+        if (slot >= LENS_MAX) break;
+        if (lensSlot(slot++, w.center, w.R, w.k, w.strength, w.fade, w.softness)) any = true;
       }
       if (u) { u.uAspect.value = camera.aspect; u.uCount.value = slot; lensPass.enabled = any; }
       lensLive = any && !!u;
@@ -423,6 +457,16 @@ totalEmissiveRadiance += uDisCol * (disG * uDisEdge + disGl * uDisGlow);`);
       }
       m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; P.ga.needsUpdate = true;
     }
+    /** A Reactor Bloom throws its disintegration outward: whatever leaves p travels B.disTravel times as far away from the bloom centre
+        o.C as the launch velocity v would take it that way. The sideways part is kept, and no size or count changes. */
+    const _out = new V3();
+    function blowOut(v, p, o) {
+      if (!o.bloom) return v;
+      _out.copy(p).sub(o.C); if (_out.lengthSq() < 1e-6) return v;
+      _out.normalize();
+      const away = v.dot(_out);
+      return v.addScaledVector(_out, B.disTravel * Math.abs(away) - away);
+    }
     // one running disintegration: emits pieces, dust and sparks at the sweep front
     const disList = [];
     function startDis(o) { o.t = -(o.delay || 0); o.pDone = o.dDone = o.sDone = o.hDone = 0; o.nHalo = Math.floor((o.baseHalo || 0) * clamp(B.disGlowShare / 0.18, 0, 4) * (B.disGlow > 0 ? 1 : 0) + Math.random()); disList.push(o); }
@@ -441,19 +485,19 @@ totalEmissiveRadiance += uDisCol * (disG * uDisEdge + disGl * uDisGlow);`);
           if (o.pDone < pAcc) {
             o.pDone++; did = true; const p = o.sample(front());
             _dsd.copy(p).sub(o.C); if (_dsd.lengthSq() < 1e-6) _dsd.copy(rndVec()); _dsd.normalize().multiplyScalar(0.6).addScaledVector(rndVec(), 0.55);
-            const vel = _dsd.clone().multiplyScalar(B.disSpeed * o.R * (0.5 + Math.random())), size = Math.max(o.pieceSize * (0.5 + Math.random()), 0.05 * k0), life = 2.2 + Math.random() * 2.2, glow = Math.random() < B.disGlowShare && B.disGlow > 0;
+            const vel = blowOut(_dsd.clone().multiplyScalar(B.disSpeed * o.R * k0 * (0.5 + Math.random())), p, o), size = Math.max(o.pieceSize * (0.5 + Math.random()), 0.05 * k0), life = 2.2 + Math.random() * 2.2, glow = Math.random() < B.disGlowShare && B.disGlow > 0;
             addPiece(p, vel, size, life, glow ? new T.Color(o.col).lerp(_bcol, 0.45) : o.col, glow);
             if (glow) spawn(p, vel.clone(), Math.max(size * 8, 0.35 * k0), 0.05, life * 0.85, _hcol, true, hop, 0.7, 0, '#ffffff', 0, 0.15, 0, 0, 0, 3, 0.35);   // a halo riding on the glowing piece
             spawn(p, new V3(), o.pieceSize * 2.2, o.pieceSize * 0.4, 0.4, B.color, true, 0.9, 0, 0, '#ffffff');
           }
           if (o.dDone < dAcc) {
             o.dDone++; did = true; const p = o.sample(front()), dc = smokeRand(o.dustCol, '#5f646a', B.disDustColRand);
-            _dsd.copy(p).sub(o.C); if (_dsd.lengthSq() < 1e-6) _dsd.copy(rndVec()); _dsd.normalize().multiplyScalar(0.5).addScaledVector(rndVec(), 0.7).multiplyScalar(B.disSpeed * o.R * (0.2 + 0.6 * Math.random()));
-            spawn(p, _dsd.clone(), Math.max(o.R * 0.04, 0.12 * k0), Math.max(o.R * (0.25 + 0.3 * Math.random()), 0.5 * k0), 2.2 + Math.random() * 2.8, dc[0], false, 0.5, 0.9, 0.02, dc[1]);
+            _dsd.copy(p).sub(o.C); if (_dsd.lengthSq() < 1e-6) _dsd.copy(rndVec()); _dsd.normalize().multiplyScalar(0.5).addScaledVector(rndVec(), 0.7).multiplyScalar(B.disSpeed * o.R * k0 * (0.2 + 0.6 * Math.random()));
+            spawn(p, blowOut(_dsd.clone(), p, o), Math.max(o.R * 0.04, 0.12 * k0), Math.max(o.R * (0.25 + 0.3 * Math.random()), 0.5 * k0), 2.2 + Math.random() * 2.8, dc[0], false, 0.5, 0.9, 0.02, dc[1]);
           }
           if (o.sDone < sAcc) {
-            o.sDone++; did = true; const p = o.sample(front()); _dsd.copy(rndVec()).multiplyScalar(B.disSpeed * o.R * (0.4 + Math.random()));
-            spawn(p, _dsd.clone(), Math.max(o.pieceSize * 0.7, 0.08 * k0), 0.02, 0.3 + Math.random() * 0.4, B.color, true, 1, 1.5, 0, '#ffffff');
+            o.sDone++; did = true; const p = o.sample(front()); _dsd.copy(rndVec()).multiplyScalar(B.disSpeed * o.R * k0 * (0.4 + Math.random()));
+            spawn(p, blowOut(_dsd.clone(), p, o), Math.max(o.pieceSize * 0.7, 0.08 * k0), 0.02, 0.3 + Math.random() * 0.4, B.color, true, 1, 1.5, 0, '#ffffff');
           }
           if (o.hDone < hAcc) {                                                // glowing parts still attached: a pulsing halo on a random spot ahead of the front
             o.hDone++; did = true; const fr = front(), p = o.sample(fr + Math.random() * (1 - fr)), hs = Math.max(o.haloSize * (0.6 + 0.8 * Math.random()), 0.3 * k0);
@@ -478,7 +522,7 @@ totalEmissiveRadiance += uDisCol * (disG * uDisEdge + disGl * uDisGlow);`);
       for (const [m, dbl] of [...s.hullMats.map(m => [m, true]), [s.thrMat, true], [s.plateMat, false], [em, false]]) patchDissolve(m, U, dbl);
       const col = s.hullMat.color.clone().multiplyScalar(0.8), vol = parts.reduce((t, b) => t + b.h.x * b.h.y * b.h.z, 0);
       s.fxDis = { U };
-      startDis({ U, T: Math.max(0.1, B.disFade), R: s.Rb, C: C.clone(), at: shipCentre(s, new V3()), col, dustCol: '#8d949c', pieceSize: s.Rb * 0.05, nPieces: Math.round(170 * B.disPieces), nDust: Math.round(240 * B.disDust), baseHalo: 36, haloSize: s.Rb * 0.22,
+      startDis({ U, T: Math.max(0.1, B.disFade), R: s.Rb, C: C.clone(), bloom: true, at: shipCentre(s, new V3()), col, dustCol: '#8d949c', pieceSize: s.Rb * 0.05, nPieces: Math.round(170 * B.disPieces), nDust: Math.round(240 * B.disDust), baseHalo: 36, haloSize: s.Rb * 0.22,
         sample: da => {
           let pt = null;
           for (let t = 0; t < 14; t++) {
@@ -547,21 +591,21 @@ void main() {
       look.place(s);
     }
 
-    /** The shot that triggers the bloom (ComponentHit reactor_bloom) has just been played: the bloom starts (if the condition event has not started it yet) and the reactor flashes.
+    /** The shot that triggers the bloom (ComponentHit reactor_bloom) has just been played: the bloom starts (if the condition event has not started it yet).
         Its blue ray is NOT made here: it is the ordinary damage ray of that shot (damageFx.marks with opts.blue), along the shot line through the hull. */
     function reactorHit(s) {
       if (!s || s.fxGone || s.d.removed || s.fxDis) return;
       const R = s.rx || startBloom(s); if (!R || R.consumed) return;
-      const c = shipCentre(s, new V3()), k = Kat(c);
-      kit.flashLight(c, B.color, 3.5, Math.max(12, 8 * k), 0.8, 1, true);
     }
 
     const _rp = new V3(), _rv = new V3();
     function stepBloom(s, dt) {
       const R = s.rx; if (!R || R.done) return;
       R.t += dt;
+      // In a hangar the countdown runs on, unseen: no light on the map. A consumed craft is drawn again, as the ball at its carrier.
+      if (s.d.aboard && !R.consumed) { R.lI = 0; return; }
       // The craft is a craft for the first phase only: the ball does not start to form (C stays 0) until the simulation has eliminated the craft (condition(): R.consumed)
-      const sU = su(s), st = M.bloomState(R.consumed ? Math.min(R.t, R.P.total) : Math.min(R.t, R.P.bloom), R.P, B, s.Rb * xs(s), sU * xs(s)), L = st.L, C = st.C, h = st.hull;
+      const sU = xs(s), st = M.bloomState(R.consumed ? Math.min(R.t, R.P.total) : Math.min(R.t, R.P.bloom), R.P, B, xr(s), sU), L = st.L, C = st.C, h = st.hull;
       R.lvl = L; R.c = C;
       const fl = 1 - B.flicker * L * (0.5 + 0.5 * Math.sin(R.t * 15) * Math.sin(R.t * 5.7));
       const bp = toWorld(s, R.anchor, R.bp);                                  // the ball forms on the craft's middle, where the eliminated craft stopped
@@ -602,25 +646,41 @@ void main() {
       R.lD = lD * sU;
       if (R.done && R.ball) { giveBall(R.ball); R.ball = null; }              // the explosion is over: the ball goes back to the pool (it holds only BALL_CAP of them)
     }
-    function stepBlooms(dt) {                                                 // one shared light follows the strongest bloom
+    function stepBlooms(dt) {                                                 // after stepBlasts: the strongest bloom takes the light when it outshines the blasts
       let best = null;
       for (const s of ships.values()) { if (!s.rx) continue; stepBloom(s, dt); const R = s.rx; if (R && !R.done && (!best || R.lI > best.lI)) best = R; }
-      if (best) { rxLight.color.set(B.color); rxLight.position.copy(best.bp); rxLight.intensity = best.lI; rxLight.distance = best.lD; } else rxLight.intensity = 0;
+      if (best && best.lI > eventLight.intensity) { eventLight.color.set(B.color); eventLight.position.copy(best.bp); eventLight.intensity = best.lI; eventLight.distance = best.lD; eventLight.decay = 2; }
     }
 
     // ================================================================ the played events
     /** A CraftExploded event has just arrived (it is played a moment later, on the effect clock): a craft it removes stays drawn until its dissolve has run. */
     function queued(ev) {
+      if (ev.type === 'ConditionChanged' && ev.cause === 'cargoBloom') { const s = ships.get(ev.craftId); if (s) s.fxHold = true; }   // a carrier: drawn until it has dissolved
       if (ev.type !== 'CraftExploded') return;
       for (const id of ev.removed || []) { const s = ships.get(id); if (s) s.fxHold = true; }
     }
     function condition(ev) {
       const s = ships.get(ev.craftId); if (!s) return;
-      if (ev.to === 'bloom') { startBloom(s); s.fxCond = 'bloom'; }
+      if (s.fxCond === 'destroyed' && ev.to !== 'destroyed') return;      // a slower shot's lesser result can be shown after a later one
+      if (ev.cause === 'cargoBloom') {                                     // a carrier: it disintegrates into the bloom of a craft it carried
+        s.fxCondPrev = s.fxCond || ev.from;
+        vanishShip(s, shipCentre(s, new V3()));
+        return;
+      }
+      if (ev.cause === 'carrierLost') clearBloom(s);                       // gone with its carrier: its own bloom ends without a ball
+      if (ev.to === 'bloom') {
+        startBloom(s); s.fxCond = 'bloom';
+        if (ev.cause === 'debug') {                                           // no shot made the ray: one from a random direction
+          const from = randDir().multiplyScalar(s.Rb * 4).add(shipCentre(s, new V3()));
+          dmg.zoneRays(s, from, 1, true); reactorHit(s);
+        }
+      }
       else if (ev.to === 'destroyed' && ev.cause === 'consumed') {            // the reactor has consumed the craft: it is ELIMINATED (the simulation has stopped it, it does not fire and is no target);
         const R = s.rx || startBloom(s);                                       // no ordinary explosion: its hull heats up and dissolves into the ball of light where it stopped (the ghost)
         if (R) R.consumed = true, R.t = R.P.bloom;                             // the consumption phase starts exactly now, whatever the effect clock has run up to
+        if (s.d.aboard) s.fxHold = true;                                       // consumed in a hangar: its hull is drawn where the carrier was (combat.js puts it there)
         s.fxGhost = true; s.beacon.visible = false; s.label.visible = false;
+        dmg.fadeBloomRays(s);
         s.fxCond = 'bloom';                                                    // keeps the plain hull look (not the dead look of a destroyed craft)
       }
       else if (ev.to === 'destroyed') { s.fxCondPrev = s.fxCond || ev.from; s.fxCond = 'destroyed'; }
@@ -635,15 +695,15 @@ void main() {
           let R = s.rx; if (!R) R = startBloom(s);
           if (R && !R.ex) {
             toWorld(s, R.anchor, R.bp); C = R.bp.clone();
-            const st = M.bloomState(R.P.total, R.P, B, s.Rb * xs(s), su(s) * xs(s)), maxR = Math.max(B.blastRadius * su(s) * xs(s), st.ballR * 1.5);
+            const st = M.bloomState(R.P.total, R.P, B, xr(s), xs(s)), maxR = Math.max(B.blastRadius * xs(s), st.ballR * 1.5);
             R.ex = { t: 0, r0: st.ballR, maxR };
-            igniteBlast(s, C, Math.max(D.size * s.Rb, D.kappaFloor * Kat(C)) * xs(s), maxR, zone);
-          } else igniteBlast(s, C, Math.max(D.size * s.Rb, D.kappaFloor * Kat(C)) * xs(s), B.blastRadius * su(s) * xs(s), zone);
+            igniteBlast(s, C, Math.max(D.size * D.refShip, D.kappaFloor * Kat(C)) * xs(s), maxR, zone);
+          } else igniteBlast(s, C, Math.max(D.size * D.refShip, D.kappaFloor * Kat(C)) * xs(s), B.blastRadius * xs(s), zone);
           s.fxGone = true; look.place(s);
         } else {
           shipCentre(s, C); clearBloom(s);
           s.fxGone = true; look.place(s);                                      // the hull is replaced by the wreckage
-          igniteBlast(s, C, Math.max(D.size * s.Rb, D.kappaFloor * Kat(C)) * xs(s), 0, zone);
+          igniteBlast(s, C, Math.max(D.size * D.refShip, D.kappaFloor * Kat(C)) * xs(s), 0, zone);
         }
       }
       for (const id of ev.damaged) dmg.zoneRays(ships.get(id), C, D.zoneRays);
@@ -671,14 +731,14 @@ void main() {
       for (const fs of flyerSets) disposeFlyerSet(fs); flyerSets.length = 0;
       disList.length = 0; if (PCS) { PCS.n = 0; PCS.mesh.count = 0; }
       for (const s of ships.values()) { resetShip(s); look.place(s); }
-      blastLight.intensity = 0; rxLight.intensity = 0; updateLens(); if (lensPass) lensPass.enabled = false; lensLive = false; clockT = 0;
+      eventLight.intensity = 0; updateLens(); if (lensPass) lensPass.enabled = false; lensLive = false; clockT = 0;
     }
     /** An asteroid the bloom's small zone removed: the same dissolve front, pieces and dust on its stand-in mesh o.mesh. */
     function vanishRock(o) {
       const axis = randDir(), d = o.dims, m = o.mesh, sr = v => Math.floor(v + Math.random()), ext = 0.5 * (Math.abs(axis.x) + Math.abs(axis.y) + Math.abs(axis.z));
       const U = makeDisU(axis, -ext, ext, clamp(B.disCells, 2, 24) * 0.5), big = Math.max(d.x, d.y, d.z);
       patchDissolve(m.material, U, true);
-      startDis({ U, T: Math.max(0.1, B.disFade), R: o.radius, C: o.from.clone(), at: m.position.clone(), col: o.color.clone(), dustCol: '#8b7e71', pieceSize: big * 0.09, delay: o.delay,
+      startDis({ U, T: Math.max(0.1, B.disFade), R: o.radius, C: o.from.clone(), bloom: o.bloom, at: m.position.clone(), col: o.color.clone(), dustCol: '#8b7e71', pieceSize: big * 0.09, delay: o.delay,
         nPieces: sr(Math.min(16, 800 / o.total) * B.disPieces), nDust: sr(Math.min(40, 2500 / o.total) * B.disDust), baseHalo: Math.min(8, 300 / o.total), haloSize: big * 0.55, onEnd: o.done,
         sample: da => {
           let best = null, bd = 1e9;
@@ -697,10 +757,10 @@ void main() {
       for (const r of ribAll) { look.root.remove(r.mesh); r.geo.dispose(); r.mat.dispose(); }
       for (const m of lensShells) if (m) scene.remove(m);
       if (PCS) { scene.remove(PCS.mesh); PCS.geo.dispose(); PCS.mat.dispose(); }
-      scene.remove(blastLight, rxLight);
+      scene.remove(eventLight);
       for (const o of owned) o.dispose();
     }
-    return { vanishRock, queued, condition, explode, reactorHit, step, reset, forget, lensActive, stats, dispose };
+    return { wreckCounter, wreckMeshes, vanishRock, queued, condition, explode, reactorHit, step, reset, forget, lensActive, updateLens, stats, dispose };
   }
 
   STS.view.createDestructionFx = createDestructionFx;

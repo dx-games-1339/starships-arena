@@ -1,4 +1,4 @@
-/* Space Tactical Simulator: shared styles. Palette matches the destruction-lab demo. */
+/* Space Tactical Simulator: shared styles. */
 :root {
   --bg: #0d1016;
   --panel: #12161e;
@@ -14,6 +14,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font-family: var(--font); line-height: 1.5; }
 body { min-height: 100vh; }
+html { touch-action: pan-x pan-y; }                        /* no pinch or double-tap zoom of the page (js/core/app.js blocks the rest) */
 h1, h2, p { margin: 0; }
 h1:focus { outline: none; }
 
@@ -224,9 +225,9 @@ h1:focus { outline: none; }
 .dep-item.sel { border-color: var(--hot); background: #1a1710; }
 .dep-item:focus-visible { outline: none; border-color: var(--hot); box-shadow: 0 0 0 3px rgba(255, 166, 61, .35); }
 .dep-detail { border-top: 1px solid var(--line); padding-top: .8rem; display: grid; gap: .6rem; }
-.orders { margin: 0; display: grid; gap: .2rem; }
-.orders div { display: flex; justify-content: space-between; gap: .8rem; font-size: .88rem; }
-.orders dt { color: var(--dim); } .orders dd { margin: 0; text-align: right; }
+.craft-facts { margin: 0; display: grid; gap: .2rem; }
+.craft-facts div { display: flex; justify-content: space-between; gap: .8rem; font-size: .88rem; }
+.craft-facts dt { color: var(--dim); } .craft-facts dd { margin: 0; text-align: right; }
 .xy { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: .4rem .5rem; align-items: center; }
 .nudge { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: .3rem; }
 .deploy-panel .ctl { display: grid; gap: .2rem; }
@@ -261,13 +262,41 @@ h1:focus { outline: none; }
 }
 
 /* Game balance screen */
-.balance .bal-row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: 1rem 0; }
-.balance input[type=text] { min-width: 16rem; padding: .45rem .6rem; background: #10151c; color: inherit; border: 1px solid #2a3240; border-radius: 6px; }
-.balance .bal-error { color: #ff8a7a; }
-.balance .bal-result ul { max-height: 14rem; overflow: auto; padding-left: 1.2rem; font-size: .9rem; }
+.balance { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; width: 100%; max-width: none; margin: 0; padding: 0; gap: 0; align-content: stretch; }
+.balance .bal-head .btn small { display: inline; margin-left: .4rem; }
+.balance .bal-head { grid-column: 1 / -1; max-height: 45vh; overflow: auto; padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
+.balance .bal-head h1 { font-size: 1.4rem; margin: 0; }
+.balance .bal-head p { margin: .2rem 0; color: var(--dim); }
+.balance .bal-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; margin: .4rem 0; }
+.balance .bal-head .btn { font-size: .9rem; padding: .4rem .7rem; width: auto; }
+.balance input[type=text], .balance input[type=number], .balance select { padding: .35rem .5rem; background: var(--bg); color: inherit; font: inherit; border: 1px solid var(--line-hi); border-radius: 6px; min-width: 0; }
+.balance .bal-head .bal-error, .balance .bal-error { color: #ff8a7a; }
+.balance .bal-result ul { max-height: 8rem; overflow: auto; padding-left: 1.2rem; font-size: .9rem; }
+.bal-items, .bal-details { overflow: auto; padding: 1rem; min-height: 0; }
+.bal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .6rem; margin-top: .8rem; }
+.bal-card { font: inherit; color: var(--ink); text-align: left; display: grid; gap: .3rem; align-content: start; padding: .7rem .8rem; background: var(--panel); border: 1px solid var(--line-hi); border-radius: 8px; cursor: pointer; }
+.bal-card small { color: var(--dim); }
+.bal-card[aria-pressed="true"] { border-color: var(--hot); box-shadow: inset 0 0 0 1px var(--hot); }
+.bal-details { background: var(--panel); border-left: 1px solid var(--line); }
+/* the name and derived figures of a weapon stay on top while its values scroll; the negative margins cover the panel's padding */
+.bal-sticky { position: sticky; top: -1rem; z-index: 1; margin: -1rem -1rem .6rem; padding: 1rem 1rem .6rem; background: var(--panel); border-bottom: 1px solid var(--line-hi); }
+.bal-sticky h2 { margin: 0 0 .5rem; }
+.bal-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: .5rem; }
+.bal-figures > div { display: grid; justify-items: start; }
+.bal-figure-name { font: inherit; font-size: .85rem; color: var(--dim); background: none; border: 0; padding: 0; cursor: help; text-decoration: underline dotted; }
+.bal-figures output { font-variant-numeric: tabular-nums; }
+.bal-details fieldset { border: 0; border-top: 1px solid var(--line-hi); margin: .6rem 0; padding: 0 0 0 .5rem; min-width: 0; }
+.bal-field { display: grid; grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) 6.5rem; gap: .5rem; align-items: center; margin: .35rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+.bal-field input[type=checkbox], .bal-field input[type=color] { justify-self: start; }
+.bal-field input[type=range] { width: 100%; accent-color: var(--hot); }
+@media (max-width: 50rem) {
+  .balance { display: block; height: auto; }
+  .balance .bal-head { max-height: none; }
+  .bal-details { border-left: 0; border-top: 1px solid var(--line); max-height: 70vh; position: sticky; bottom: 0; }
+}
 .balance [hidden] { display: none !important; }
 
-/* Observer HUD (step 14) */
+/* Observer HUD */
 .obs { z-index: 4; position: absolute; top: .6rem; right: .6rem; width: min(19rem, calc(100% - 1.2rem)); background: rgba(13, 16, 22, .85); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .6rem; font-size: .82rem; }
 .obs summary { cursor: pointer; color: var(--dim); }
 .obs-body { display: flex; flex-wrap: wrap; gap: .4rem; padding-top: .4rem; }
@@ -300,12 +329,12 @@ h1:focus { outline: none; }
 .tm-cell { display: grid; width: 100%; min-width: 6.5rem; min-height: 2.6rem; align-content: center; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line-hi); border-radius: 6px; padding: .2rem .4rem; cursor: pointer; text-align: left; white-space: nowrap; }
 .tm-cell:hover, .tm-cell:focus-visible { border-color: var(--hot); outline: none; }
 .tm-cell:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 166, 61, .6); }
-.tm-cell[aria-disabled="true"] { color: var(--dim); border-style: dashed; cursor: default; white-space: normal; }
-.tm-field { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.tm-cell[aria-disabled="true"] { color: var(--dim); cursor: default; white-space: normal; }
+.tm-field { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; padding: 3px; }   /* a full hangar has many choices */
 .tm-field[hidden] { display: none; }
 .tm-field input { width: 6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line-hi); border-radius: 8px; padding: .3rem .5rem; }
 @media (pointer: coarse) { .tm-cell, .tm-field input, .tm-field .btn { min-height: 44px; } }
-/* Decision explanations (S46b): map popup, factor lines, "why" popover */
+/* Decision explanations: map popup, factor lines, "why" popover */
 .poi-pop, .why-pop { position: absolute; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line-hi); border-radius: 8px; padding: .4rem .6rem; font-size: .78rem; }
 .poi-pop { z-index: 6; width: min(18rem, calc(100% - 12px)); max-height: 70%; pointer-events: none; }
 .poi-pop.ex-frozen { pointer-events: auto; border-color: var(--hot); }
@@ -331,26 +360,24 @@ button.ex-line:hover, button.ex-line:focus-visible { background: #ffffff14; }
 .ex-curve circle { fill: var(--ink); }
 .ex-curve .ex-here { fill: var(--hot); }
 .ex-curve .ex-axis { stroke: var(--line); }
-.ex-curve .ex-mark { stroke: var(--hot); stroke-dasharray: 3 3; }
+.ex-curve .ex-mark { stroke: var(--hot); }
 .ex-curve text { fill: var(--dim); font-size: 10px; }
 .bf-canvas.ex-over { cursor: pointer; }
 .obs-next progress { display: block; width: 100%; height: .4rem; accent-color: var(--hot); }
 .obs-mind .obs-hist ul { list-style: none; margin: 0; padding: 0; max-height: 9rem; overflow: auto; }
 .obs-hist .ex-line { justify-content: flex-start; }
-.obs-hist .ex-line > :first-child { flex: none; }
-.obs-hist .ex-line > :last-child { flex: 1 1 auto; min-width: 0; }
 .obs-hist button[aria-pressed="true"] { background: #ffffff1f; font-weight: 600; }
 .dec-pop { pointer-events: none; overflow: hidden; }
 .dec-pop[hidden] { display: none; }
 .obs-past { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; margin-top: .3rem; padding: .2rem .4rem; border: 1px solid var(--hot); border-radius: 6px; color: var(--hot); font-weight: 600; }
 .obs-past[hidden] { display: none; }
 .obs-past-map { position: absolute; z-index: 4; left: .6rem; bottom: .6rem; max-width: calc(100% - 1.2rem); background: var(--panel); font-size: .82rem; }
-.obs-log { width: 100%; max-height: 25vh; overflow: auto; margin: 0; padding: 0; list-style: none; color: var(--dim); }
+.obs-log { width: 100%; margin: 0; padding: 0; list-style: none; color: var(--dim); }
 .obs-end { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 5; width: min(22rem, 90%); text-align: center; background: var(--panel); border: 1px solid var(--hot); border-radius: 10px; padding: 1rem; }
 .obs-end .btn { margin: .2rem; }
 .obs-end[hidden] { display: none; }
 
-/* Step 16: touch, small screens and the error banner */
+/* Touch, small screens and the error banner */
 body { -webkit-tap-highlight-color: transparent; }
 .btn, select, summary, .chk, input[type="checkbox"], .roster li { touch-action: manipulation; }         /* no double-tap zoom, no click delay */
 .bf-canvas, .bf-bar, .obs { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -369,11 +396,11 @@ body:has(.screen.battle) { overflow: hidden; overscroll-behavior: none; }       
 }
 @media (max-height: 480px) and (orientation: landscape) {                                                  /* a phone held sideways: keep the picture, shrink the header */
   .screen.battle .bf-bar { padding: .3rem .6rem; gap: .3rem .8rem; }
+  .screen.combat .bf-bar { padding-top: 1.05rem; }
   .screen.battle .bf-bar h1 { font-size: .95rem; }
   .screen.battle .bf-bar .bf-sub { display: none; }
   .deploy-main { grid-template-columns: minmax(0, 1fr) minmax(15rem, 40%); grid-template-rows: minmax(0, 1fr); }
   .deploy-panel { max-height: none; border-left: 1px solid var(--line); border-top: 0; }
-  .obs-log { max-height: 15vh; }
   .obs-mind { max-height: 28vh; }
 }
 @media (hover: none) { .btn:hover { border-color: var(--line-hi); } .btn-primary:hover { border-color: var(--hot); } }   /* a finger leaves no hover: do not keep the highlight after a tap */
@@ -419,6 +446,28 @@ body:has(.screen.battle) { overflow: hidden; overscroll-behavior: none; }       
 .ctor-label, .ctor-msg { font-size: .85rem; color: var(--dim); }
 .ctor-msg.bad { color: #ff6b5e; }
 @media (max-width: 760px) { .ctor-body { grid-template-columns: minmax(0, 1fr); } .ctor-stage { height: 55vh; } }
+.ctor-subtabs { grid-column: 1 / -1; }
+.ctor-sub { grid-column: 1 / -1; }
+.ctor-body.equip { grid-template-columns: minmax(0, 1fr) 15rem 18rem; }
+.equip-plate { align-content: start; }
+.equip-plate h2 { margin: 0; font-size: 1.1rem; }
+.ctor .equip-plate .build.gear { --slot: 46px; flex: none; gap: .9rem; }
+.equip-stats { display: grid; grid-template-columns: 1fr auto; gap: .3rem .75rem; margin: 0; font-size: .9rem; }
+.equip-stats dt { color: var(--dim); }
+.equip-stats dd { margin: 0; text-align: right; }
+.equip-stats .equip-group, .equip-stats .equip-sub { grid-column: 1 / -1; }
+.equip-stats .equip-group { color: var(--ink); font-weight: 600; }
+.equip-sub { display: grid; grid-template-columns: 1fr auto; gap: .3rem .75rem; padding-left: .75rem; border-left: 1px solid var(--line-hi); }
+.equip-behaviour { gap: .4rem; align-content: start; }
+.ctor-panel label.equip-slider { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 2.2rem; align-items: center; gap: .4rem; font-size: .8rem; }
+.equip-slider input { height: 1.2rem; }
+.equip-slider output { text-align: right; color: var(--ink); }
+.ctor-panel label.equip-number { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem; align-items: center; gap: .5rem; font-size: .8rem; }
+.ctor-panel label.equip-number input { padding: .2rem .5rem; }
+@media (max-width: 900px) { .ctor-body.equip { grid-template-columns: minmax(0, 1fr); } }
+.ctor-body.equip > .ctor-panel:first-child { grid-column: auto; }
+.ctor-add .preset { display: grid; justify-items: center; gap: .2rem; min-width: 0; padding: .5rem .25rem; overflow-wrap: anywhere; }
+.preset b { font-size: 1.1rem; color: var(--hot); }
 .ctor-play { position: absolute; top: 8px; left: 8px; z-index: 2; }
 .ctor-play[hidden] { display: none; }
 .ctor-ratio { display: grid; grid-template-columns: 4.5em 1fr 5em 1em; gap: 6px; align-items: center; }
@@ -491,12 +540,16 @@ body:has(.screen.battle) { overflow: hidden; overscroll-behavior: none; }       
 
 /* ---------- decision panel: colours and layout of the decision-panel reference ---------- */
 .combat-body { flex: 1 1 auto; min-height: 0; display: flex; position: relative; }
-.combat-body > .bf { flex: 1 1 auto; min-width: 0; }
+.combat-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.combat-main .obs-past-map { bottom: calc(var(--dock-h, 0px) + .6rem); }
+.bf-link { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; z-index: 3; }
+.bf-link line { stroke: #ff2b2b; stroke-width: 2.5; }
+.combat-main > .bf { flex: 1 1 auto; }
 .obs, .poi-pop, .why-pop, .obs-past { --bg: #161a18; --panel: #1e2421; --ink: #e6eae6; --dim: #97a29b; --line: #333c37; --line-hi: #333c37; --hot: #e6b422; --ok: #5fc27d; --bad: #ff8a80; color: var(--ink); font-family: system-ui, "Segoe UI", sans-serif; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .obs { background: var(--panel); font-size: 13px; }
-.obs[open] { overflow: auto; width: min(440px, calc(100% - 1.2rem)); max-height: calc(100% - 1.2rem); }
+.obs[open] { overflow: auto; width: min(380px, calc(100% - 1.2rem)); max-height: calc(100% - 1.2rem); }
 @media (min-width: 701px) and (min-height: 521px) {
-  .obs[open] { position: relative; inset: auto; flex: none; width: 440px; max-height: none; border-width: 0 0 0 1px; border-radius: 0; padding: 10px 12px; }
+  .obs[open] { position: relative; inset: auto; flex: none; width: 380px; max-height: none; border-width: 0 0 0 1px; border-radius: 0; padding: 10px 12px; }
 }
 .obs-mind { max-height: none; overflow: visible; }
 .sec { margin-top: 10px; }
@@ -538,8 +591,6 @@ body:has(.screen.battle) { overflow: hidden; overscroll-behavior: none; }       
 .obs-mind ul.obs-full { list-style: none; margin: 0; padding: 0; font-size: 12px; }
 .obs-hist li, .obs-full li { border-top: 1px solid var(--line); border-left: 3px solid var(--cat, transparent); }
 .obs-full .ex-line { justify-content: flex-start; }
-.obs-full .ex-line > :last-child { flex: 1 1 auto; }
-.obs-hist .ex-line > :last-child { flex: 1 1 auto; }
 .obs-hist button[aria-pressed="true"], .obs-full li.cur button { background: #3b4a42; box-shadow: inset 0 0 0 1px #6d8a7a; font-weight: 400; }
 .obs button:focus-visible, .obs li:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
 .poi-pop, .why-pop { border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 20px #0008; }
@@ -550,7 +601,514 @@ body:has(.screen.battle) { overflow: hidden; overscroll-behavior: none; }       
 .ex-hint { font-size: 11px; margin-bottom: 6px; }
 @media (pointer: coarse) { .goal-head, .goal-actions > li { min-height: 44px; } }
 .obs-hist .ex-line > .ex-dim, .obs-full .ex-line > .ex-dim { flex: none; white-space: nowrap; }
-.obs-hist .ex-line > span:last-child, .obs-full .ex-line > span:last-child { flex: 1 1 0; min-width: 0; }
+.obs-hist .ex-line > .row-text, .obs-full .ex-line > .row-text { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }   /* one line per row */
+.obs-hist .ex-line > .tag { flex: none; }
+.dec-line { display: grid; grid-template-columns: 3.6rem minmax(0, 1fr); gap: .4rem; }
+.dec-others > summary { cursor: pointer; }
+.obs-mind .dec-others ul { margin: 2px 0 0; padding-left: 1rem; }
+@media (pointer: coarse) { .dec-others > summary { min-height: 44px; } }
+.qtable { overflow-wrap: break-word; }                                   /* words in the queue table stay whole */
+.q-state { white-space: nowrap; }
 .qtable td:first-child:not(:only-child), .qtable td:last-child:not(:only-child) { white-space: nowrap; }
+.qtable td:first-child .ex-dim { white-space: normal; }                                   /* a marker's description wraps in the 380 px panel */
 .obs-past { border-color: var(--bad); color: var(--bad); }
 .obs .card { display: block; gap: 0; } .obs .card:not(.win) { background: none; }
+
+/* panel tabs: they stay in reach while the panel scrolls */
+.obs-tabs { position: sticky; top: -.4rem; z-index: 25; display: flex; width: 100%; background: var(--panel); border-bottom: 1px solid var(--line); }
+.obs-tab { flex: 1; padding: .4rem; font: inherit; color: var(--dim); background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; touch-action: manipulation; }
+.obs-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--hot); font-weight: 600; }
+.obs-panel { display: flex; flex-direction: column; gap: .4rem; width: 100%; min-width: 0; }
+.obs-panel[hidden] { display: none; }
+@media (min-width: 701px) and (min-height: 521px) { .obs-tabs { top: -10px; } }          /* the column's own top padding */
+@media (pointer: coarse) { .obs-tab { min-height: 44px; } .obs > summary, .obs-mind > summary { min-height: 44px; padding-block: 0; align-content: center; } }
+
+/* fleet roster (ui/roster.js) over the left side of the map, above the craft console; like it, it does not resize the map */
+.fleets { position: absolute; left: 0; top: 0; z-index: 2; display: flex; flex-direction: column; width: 180px; max-height: calc(100% - var(--dock-h, 0px)); background: var(--panel); border: 1px solid var(--line); border-width: 0 1px 1px 0; border-radius: 0 0 8px 0; font-size: .75rem; line-height: 1.3; font-variant-numeric: tabular-nums; -webkit-user-select: none; user-select: none; }
+.fleets:not([open]) { width: auto; }
+.fleets > summary { flex: none; padding: .2rem .5rem; color: var(--dim); font-size: .65rem; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
+.fleets > summary:focus-visible { outline: 2px solid var(--hot); outline-offset: -2px; }
+.fleets:not([open]) .fl-score { display: none; }
+.fl-score { margin-left: .6rem; font-size: .75rem; color: var(--team, inherit); }
+.fleets::details-content { display: flex; flex-direction: column; min-height: 0; }
+.fleets-body { min-height: 0; max-height: calc(100vh - var(--dock-h, 0px) - 7rem); overflow: auto; overscroll-behavior: contain; padding: 0 .3rem .3rem; }
+.fl-team h2 { margin: .25rem 0 .15rem; padding-left: .3rem; border-left: 3px solid var(--team, var(--line-hi)); font-size: .72rem; overflow-wrap: anywhere; }
+.fl-team ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.fl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .3rem; width: 100%; padding: .15rem .3rem .25rem; font: inherit; color: var(--ink); text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; touch-action: manipulation; }
+.fl-row:hover { border-color: var(--ink); }
+.fl-row:focus-visible { outline: 2px solid var(--hot); outline-offset: -2px; }
+.fl-row[aria-pressed="true"] { border-color: var(--hot); background: #1a1710; box-shadow: inset 3px 0 0 var(--hot); }
+.fl-head { display: flex; gap: .3rem; min-width: 0; white-space: nowrap; }
+.fl-hull { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.fl-cond { grid-column: 2; color: var(--dim); white-space: nowrap; }
+.fl-row.is-hurt .fl-cond { color: var(--hot); font-weight: 700; }
+.fl-row.is-gone b { text-decoration: line-through; color: var(--dim); }
+.fl-bar { grid-column: 1 / -1; height: 5px; margin-top: 2px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.fl-bar[hidden] { display: none; }
+.fl-bar i { display: block; height: 100%; }
+.fl-energy i { background: #b5d94a; }
+.fl-energy.is-offline i { background: repeating-linear-gradient(135deg, #b5d94a 0 3px, transparent 3px 6px); }
+.fl-shield { height: 3px; }
+.fl-shield i { background: var(--ink); }
+.fl-shield.is-down i { background: var(--dim); }
+@media (pointer: coarse) { .fleets > summary { min-height: 44px; align-content: center; } .fl-row { min-height: 44px; align-content: center; } }
+
+/* craft console over the bottom of the map: the map keeps its size when it opens */
+.dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; height: 240px; max-height: 45%; background: var(--panel); border-top: 1px solid var(--line); }
+.dock.collapsed { height: auto; }
+.dock-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: 0 .5rem; line-height: 1.2; }
+.dock-head .chk { min-height: 18px; gap: .25rem; font-size: .65rem; }
+.dock-head .chk input { width: .75rem; height: .75rem; margin: 0; }
+@media (pointer: coarse) { .dock-head .chk { min-height: 44px; margin-block: -8px; } .dock-head .chk input { width: 1rem; height: 1rem; } }
+.dock-head h2 { margin: 0; font-size: .65rem; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+.craft-summary { display: flex; align-items: center; gap: .35rem; padding: .1rem .5rem 0; font-size: .8rem; line-height: 1.3; }
+.craft-summary[hidden] { display: none; }
+.craft-info { flex: none; width: 1.05rem; height: 1.05rem; padding: 0; border: 1px solid var(--line-hi); border-radius: 50%; background: none; color: var(--dim); font: italic 700 .7rem/1 Georgia, serif; cursor: help; }
+.craft-info:hover, .craft-info[aria-describedby] { color: var(--ink); border-color: var(--hot); }
+/* the scrollbar keeps its place: coming and going it would change the width and wrap the weapon cards back and forth */
+.dock-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: .4rem .6rem; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: .8rem 1.5rem; }
+.dock-body[hidden] { display: none; }
+.dock-hint { margin: 0; color: var(--dim); font-size: .85rem; }
+/* vitals: the left block of the craft console; energy is the large one */
+.vitals { flex: 0 1 16rem; min-width: min(16rem, 100%); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; max-width: 22rem; font-variant-numeric: tabular-nums; }
+.vitals[hidden] { display: none; }
+.vital-energy, .vital-hull { grid-column: 1 / -1; }
+.vital-hull { order: 1; }
+.vital-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: .5rem; }
+.vital-head h3 { margin: 0; font-size: .8rem; font-weight: 600; color: var(--dim); }
+.vital-value { font-size: .85rem; white-space: nowrap; }
+.vital-energy .vital-head h3 { font-size: .95rem; color: var(--ink); }
+.vital-energy .vital-value { font-size: 1.15rem; font-weight: 600; }
+.vital-bar { height: 6px; margin: .2rem 0; background: var(--line); border-radius: 2px; overflow: hidden; }
+.vital-bar[hidden] { display: none; }
+.vital-bar i { display: block; height: 100%; }
+.vital-energy .vital-bar { height: 12px; }
+.vital-energy .vital-bar i { background: #b5d94a; }
+.vital-energy.is-offline .vital-bar i { background: repeating-linear-gradient(135deg, #b5d94a 0 4px, transparent 4px 8px); }
+.vital-shield .vital-bar i { background: var(--ink); }
+.vital-shield.is-down .vital-bar i { background: var(--dim); }
+.vital-speed .vital-bar i { background: var(--dim); }
+.vital-note { font-size: .75rem; color: var(--dim); }
+.vital-alert { font-size: .8rem; font-weight: 600; color: var(--hot); }
+.vital-alert[hidden] { display: none; }
+.vital-ladder { display: flex; gap: 2px; margin: .2rem 0 0; padding: 0; list-style: none; font-size: .7rem; text-align: center; }
+.vital-ladder li { flex: 1 1 0; min-width: max-content; padding: .1rem .15rem; border: 1px solid var(--line); border-radius: 2px; color: var(--dim); }
+.vital-ladder li[aria-current] { border-color: var(--ink); background: var(--ink); color: var(--bg); font-weight: 700; }
+.vital-ladder li[aria-current]:not(:first-child) { border-color: var(--hot); background: var(--hot); color: var(--hot-ink); }
+
+/* build grid: a tile is as wide as its slots; a state shows as a border pattern and a word, not as colour alone */
+.build { --slot: 36px; --slot-gap: 2px; flex: 0 1 12rem; min-width: 0; display: grid; gap: .5rem; }
+.build[hidden] { display: none; }
+.build-head { display: flex; align-items: baseline; gap: .6rem; }
+.build-head h3 { margin: 0; font-size: .8rem; font-weight: 600; color: var(--dim); }
+.build-count { font-size: .75rem; color: var(--dim); }
+.build-slots { display: flex; flex-wrap: wrap; gap: var(--slot-gap); margin-top: .2rem; }
+.part, .part-free { flex: none; height: var(--slot); border-radius: 3px; }
+.part { width: calc(var(--w) * var(--slot) + (var(--w) - 1) * var(--slot-gap)); max-width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; font: inherit; line-height: 1.1; color: var(--ink); background: var(--line); border: 1px solid var(--line-hi); cursor: pointer; touch-action: manipulation; }
+.part-free { width: var(--slot); border: 1px solid var(--line-hi); }
+.part:hover { border-color: var(--ink); }
+.part:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
+.part-code b { font-size: .7rem; }
+.part-code small { margin-left: 1px; font-size: .65rem; color: var(--dim); }
+.part-state { font-size: .6rem; white-space: nowrap; }
+.part-state:empty { display: none; }
+.part[data-state="off"] { background: none; border: 1px solid var(--dim); color: var(--dim); }
+.part[data-state="switching"] { background: repeating-linear-gradient(135deg, var(--line) 0 5px, transparent 5px 10px); border: 1px solid var(--hot); }
+.part[data-state="lost"] { background: repeating-linear-gradient(45deg, transparent 0 5px, #ff8a8040 5px 7px); border: 2px solid #ff8a80; color: var(--dim); }
+@media (pointer: coarse) { .build { --slot: 44px; } }
+/* weapon groups (ui/weaponPanel.js): small cards from left to right */
+.weapons { flex: 3 1 18rem; min-width: min(17rem, 100%); }
+.weapons[hidden] { display: none; }
+.wg-list { display: flex; flex-flow: row wrap; align-items: stretch; gap: .35rem; }
+.wg { --stripe: var(--line-hi); flex: 0 0 7.6rem; min-width: 0; padding: .15rem .35rem .2rem; font-size: .7rem; line-height: 1.3; border: 1px solid var(--line-hi); border-top: 3px solid var(--stripe); border-radius: 4px; }
+/* weapon group colours: the battle cards, the weapon tiles and the Constructor's group list */
+[data-stripe="0"] { --stripe: #b48cff; }
+[data-stripe="1"] { --stripe: #4fd1c5; }
+[data-stripe="2"] { --stripe: #2ecc71; }
+[data-stripe="3"] { --stripe: #a3d96c; }
+[data-stripe="4"] { --stripe: #e8e2cf; }
+[data-stripe="5"] { --stripe: #ff7eb6; }
+[data-stripe="6"] { --stripe: #ffd23f; }
+[data-stripe="7"] { --stripe: #6c8cff; }
+[data-stripe="8"] { --stripe: #ff6f4d; }
+[data-stripe="9"] { --stripe: #d45cff; }
+.wg-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .3rem; margin: 0; font-size: .75rem; font-weight: 600; }
+.wg-group { color: var(--stripe); font-size: .85rem; }
+.wg-head [hidden] { display: none; }
+.wg-order { font-weight: 600; }
+.wg-name { color: var(--dim); }
+.wg.linked, .wg.aimed { background: var(--line); box-shadow: inset 0 0 0 1px var(--ink); }      /* aimed: its target is marked on the map */
+.wg:focus-visible { outline: 2px solid var(--hot); outline-offset: -2px; }
+/* a weapon's group: a thin line just inside its tile */
+.part { position: relative; }
+.part[data-stripe]::after { content: ''; position: absolute; inset: 2px; border: 1.5px solid var(--stripe); border-radius: 2px; pointer-events: none; }
+.part.linked { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+.wg .btn { display: block; margin: .15rem 0 0 auto; min-height: 22px; padding: 0 .4rem; font-size: .65rem; }
+.wg .btn[hidden] { display: none; }
+.wg-readout { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .3rem; font-variant-numeric: tabular-nums; }
+.wg-phase { flex: 1 1 auto; min-width: 0; font-weight: 700; text-transform: uppercase; }
+.wg-secs, .wg-chance { white-space: nowrap; }
+/* one bar style for every phase: solid, the colour and the word say which */
+.wg-bar { height: 5px; margin-top: .1rem; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-hi); border-radius: 2px; overflow: hidden; }
+.wg-bar i { display: block; height: 100%; width: 0; background: var(--ink); }
+.wg-state[data-phase="charging"] i { background: #af02fd; }
+.wg-state[data-phase="cooling"] i { background: var(--blue); }
+.wg-state[data-phase="hold"] i { background: #ff6b6b; }
+.wg-state[data-phase="working"] i { background: var(--hot); }
+.wg-state[data-phase="ready"] i { background: var(--hot); }
+.wg-state[data-phase="transferring"] i { background: #b5d94a; }
+.wg-state[data-phase="hold"] .wg-phase { color: #ff6b6b; }
+.wg-state:is([data-phase="idle"], [data-phase="aboard"], [data-phase="off"], [data-phase="lost"], [data-phase="offline"], [data-phase="jumping"], [data-phase="switching"]) .wg-phase { color: var(--dim); }
+.wg-state:is([data-phase="aboard"], [data-phase="off"], [data-phase="lost"], [data-phase="offline"], [data-phase="jumping"], [data-phase="switching"]) .wg-bar { background: var(--line-hi); }
+.wg-aim { margin-top: .2rem; }
+.wg-state .wg-aim i { background: var(--ink); }
+@media (pointer: coarse) { .wg .btn { min-height: 44px; } }
+/* weapon groups of a scenario ship */
+.wgroups { display: grid; gap: .4rem; margin-top: .2rem; }
+.wgroup { border-left: 3px solid var(--stripe); padding-left: .5rem; display: grid; gap: .25rem; }
+.wgroup h4 { margin: 0; font-size: .8rem; font-weight: 700; color: var(--stripe); }
+.wgroup-row { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.wgroup-row .part { width: var(--slot); cursor: default; }
+.wgroup-row .part:hover { border-color: var(--line-hi); }
+.wgroup-name { flex: 1 1 auto; min-width: 0; font-size: .85rem; }
+.wgroup-row select { flex: 0 0 auto; width: auto; max-width: 50%; }
+/* a part's tooltip: its stats in as many columns as fit, so it stays low */
+.tip-slot { color: var(--dim); }
+.tip:has(.tip-stats) { max-width: min(23rem, calc(100vw - 16px)); }
+.tip-stats { width: 21rem; max-width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); column-gap: 1rem; margin: .35rem 0 0; }
+.tip-stats div { display: flex; justify-content: space-between; gap: .5rem; }
+.tip-stats dt { color: var(--dim); min-width: 0; }
+.tip-stats dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-height: 480px) and (orientation: landscape) { .tip:has(.tip-stats) { max-width: min(34rem, calc(100vw - 16px)); } .tip-stats { width: 32rem; } }    /* wider, so it stays low */
+
+/* The shared tooltip (js/ui/tooltip.js). Above the battle screen's layers, under the error banner. */
+.tip { position: fixed; z-index: 40; width: max-content; max-width: min(20rem, calc(100vw - 16px)); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding: .5rem .7rem; background: var(--panel); border: 1px solid var(--line-hi); border-radius: 8px; box-shadow: 0 6px 20px #0008; font-size: .8rem; line-height: 1.4; }
+.tip.tip-pinned { border-color: var(--hot); }
+.tip.tip-pass:not(.tip-pinned) { pointer-events: none; }
+.tip[hidden] { display: none; }
+/* Close of an interactive tooltip. Its room is kept before the tooltip is frozen, so that nothing moves under the pointer. */
+.tip-close { float: right; width: 2rem; height: 2rem; margin: -.3rem -.45rem 0 .5rem; padding: 0; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--ink); background: none; border: 1px solid var(--line-hi); border-radius: 6px; cursor: pointer; visibility: hidden; }
+.tip.tip-pinned .tip-close { visibility: visible; }
+@media (pointer: coarse) { .tip-close { width: 2.75rem; height: 2.75rem; } }
+
+/* combat header: the camera readout, a thin line in the top right corner */
+.combat .bf-bar { position: relative; padding-top: 1.15rem; }
+.cam-read { position: absolute; top: 1px; right: .9rem; max-width: calc(100% - 1.8rem); margin: 0; padding: 0; border: 0; background: none; cursor: copy; white-space: pre; overflow: hidden; text-overflow: ellipsis; font: inherit; font-size: .68rem; font-weight: 300; line-height: 1rem; font-variant-numeric: tabular-nums; color: var(--dim); -webkit-user-select: none; user-select: none; }
+.cam-read:hover { color: var(--ink); }
+.cam-read:focus-visible { outline: 2px solid var(--hot); outline-offset: 0; border-radius: 4px; }
+.cam-read.copied { color: var(--hot); }
+.cam-read[hidden] { display: none; }
+
+/* combat header: the "UI effects" button and its panel */
+.ui-fx { position: relative; }
+.ui-fx-panel { position: absolute; top: calc(100% + .4rem); right: 0; z-index: 30; display: grid; gap: .2rem; min-width: 14rem; padding: .7rem .9rem; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.ui-fx-panel[hidden] { display: none; }
+.ui-fx-row { display: grid; grid-template-columns: 1fr 5rem; gap: .2rem .5rem; margin: .4rem 0; font-size: .85rem; }
+.ui-fx-row span { grid-column: 1 / -1; }
+
+/* ---------- small screens (the classes come from ui/combat.js) ----------
+   The sheet is the inspector: at most 45 % of the battle area from the bottom, or from the right when the phone is held sideways.
+   It lies on the map, which keeps its size. Its first row and its tabs stay; each tab scrolls by itself. */
+.dock[hidden], .obs-tab[hidden], .dock-hint[hidden] { display: none; }
+.combat.is-phone .combat-body { container-type: size; }
+.combat.is-phone .obs { inset: auto 0 0 0; width: auto; max-width: none; max-height: none; margin: 0; padding: 0; border-width: 1px 0 0; border-radius: 10px 10px 0 0; }
+.combat.is-phone .obs[open] { width: auto; max-height: none; overflow: hidden; }
+.combat.is-phone .obs > summary { min-height: 44px; padding: 0 .8rem; align-content: center; }
+.combat.is-phone .obs[open] > summary { position: absolute; top: 4px; right: 4px; z-index: 30; width: 44px; height: 44px; padding: 0; list-style: none; text-align: center; font-size: 1.1rem; }
+.combat.is-phone .obs[open] > summary::-webkit-details-marker { display: none; }
+.combat.is-phone .obs[open] > summary::after { content: "\2715"; line-height: 44px; }
+.combat.is-phone .obs[open] .obs-sum { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.combat.is-phone .obs-body { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 4px; height: 45cqh; padding: 4px 4px env(safe-area-inset-bottom); box-sizing: border-box; }
+.combat.is-phone .obs-body > select { grid-area: 1 / 1; min-height: 44px; }
+.combat.is-phone .obs-body > .btn { grid-area: 1 / 2; min-height: 44px; }
+.combat.is-phone .obs-body > .obs-info { grid-area: 3 / 1 / 4 / -1; max-height: 12cqh; overflow: auto; }
+.combat.is-phone .obs-body > .obs-info[hidden] { display: none; }
+.combat.is-phone .obs-tabs { grid-area: 4 / 1 / 5 / -1; position: static; }
+.combat.is-phone .obs-tab { min-width: 0; min-height: 44px; padding: .2rem 0; }
+.combat.is-phone .obs-panel { grid-area: 5 / 1 / 6 / -1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 4px 4px; justify-content: flex-start; }
+.combat.is-phone .obs-panel[hidden] { display: none; }
+.combat.is-phone .obs-panel > * { flex: none; }
+.combat.is-phone .vitals { max-width: none; min-width: 0; }
+.combat.is-phone .weapons { min-width: 0; }
+.combat.is-phone .wg { flex: 1 1 7.6rem; max-width: 12rem; }
+.combat.is-phone .build { --slot: 44px; }
+.combat.is-phone .vital-note, .combat.is-phone .wg, .combat.is-phone .part-code b { font-size: .8rem; }
+
+.combat.is-side .obs { inset: auto 0 0 auto; width: auto; border-width: 1px 0 0 1px; border-radius: 10px 0 0 0; }
+.combat.is-side .obs[open] { top: 0; width: 45%; border-width: 0 0 0 1px; border-radius: 0; }
+.combat.is-side .obs-body { height: 100cqh; }
+.combat.is-side .obs-past-map { max-width: 52%; }
+
+/* the roster as a drawer: a button at the top left of the map */
+.combat.is-phone .fleets { z-index: 5; font-size: .8rem; }
+.combat.is-phone .fleets[open] { width: min(220px, 70%); }
+.combat.is-phone .fleets > summary { min-height: 44px; padding-inline: .8rem; align-content: center; font-size: .75rem; }
+.combat.is-phone .fl-row { min-height: 44px; align-content: center; }
+
+/* a shorter header, so that the map keeps its room */
+.combat.is-phone .bf-bar { padding: 1.1rem 6px 4px; gap: 4px 8px; align-items: center; }
+.combat.is-phone .cam-read { right: 6px; max-width: calc(100% - 12px); font-size: .62rem; }
+@media (max-width: 420px) {                                                                             /* two lines rather than a cut-off value */
+  .combat.is-phone .bf-bar { padding-top: 2.1rem; }
+  .combat.is-phone .cam-read { white-space: pre-wrap; text-align: right; }
+}
+.combat.is-phone .bf-bar h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.combat.is-phone .sim-controls { display: contents; }
+.combat.is-phone .bf-bar select { max-width: 9.5rem; }
+.combat.is-phone .bf-bar > .btn-link { margin: 0; min-height: 44px; }
+.combat.is-phone .sim-controls > .btn, .combat.is-phone .ui-fx .btn { min-height: 44px; }
+.combat.is-phone .ui-fx-panel { position: fixed; top: auto; bottom: 8px; right: 8px; max-height: 80dvh; overflow: auto; }
+.combat.is-phone .ui-fx-panel .sim-check { min-height: 44px; }
+
+.combat.is-phone .bf-bar { font-size: .85rem; gap: 4px; }
+.combat.is-phone .bf-bar .btn { font-size: .85rem; padding-inline: .5rem; }
+.combat.is-phone .bf-bar select { max-width: 8rem; font-size: 16px; }
+.combat.is-phone .bf-bar .sim-clock { font-size: 1rem; min-width: 2.9rem; }
+.combat.is-phone .sim-scales { gap: 2px; }
+.combat.is-phone .sim-scales .btn { padding-inline: 0; }
+.combat.is-phone .obs-mind > summary { min-height: 44px; padding: 0; align-content: center; }
+.part-code small { color: inherit; }
+/* a notch or rounded corner beside a phone held sideways */
+.combat.is-side .obs-body { padding-right: max(4px, env(safe-area-inset-right)); }
+.combat.is-side .obs[open] > summary { right: max(4px, env(safe-area-inset-right)); }
+.combat.is-side .fleets { padding-left: env(safe-area-inset-left); }
+
+/* Constructor, Scenario tab: the Scenario / Map switch stays at the top of the panel */
+.ctor-switch { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: 1fr 1fr; gap: .25rem; padding-bottom: .4rem; background: var(--bg); border-bottom: 1px solid var(--line); }
+.ctor-switch .btn { text-align: center; }
+.ctor-switch .btn[aria-pressed="true"] { border-color: var(--hot); background: var(--hot); color: var(--hot-ink); font-weight: 700; }
+.ctor-group { display: grid; gap: .75rem; }
+.ctor-group[hidden] { display: none; }
+/* equipment: the tiles of the craft console (.build), with a plate to add from */
+.ctor .build { --slot: 32px; }
+.gear-plate { padding: .4rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.gear .part[aria-disabled="true"] { color: color-mix(in srgb, var(--ink) 35%, transparent); cursor: not-allowed; }
+.gear .part[aria-disabled="true"] > * { opacity: .35; }
+.gear .part[aria-disabled="true"]:hover { border-color: var(--line-hi); }
+.gear .part-remove:hover, .gear .part-remove:focus-visible { border-color: #ff6b5e; background: #3a1f22; }
+@media (pointer: coarse) { .ctor .build { --slot: 44px; } }
+.ctor-toast { position: fixed; left: 50%; bottom: calc(1.5rem + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50; width: max-content; max-width: calc(100vw - 2rem); padding: .6rem 1rem; background: var(--panel); border: 1px solid var(--hot); border-radius: 8px; box-shadow: 0 6px 20px #0008; pointer-events: none; }
+.ctor-toast:not(.shown) { opacity: 0; }
+
+/* Constructor > Projectiles */
+/* Constructor > Projectiles: sizes of the reference arena (13 px text, one setting per line), the panel against the views */
+.screen.ctor:has(.proj-tab) { max-width: none; box-sizing: border-box; height: 100vh; height: 100dvh; min-height: 30rem; grid-template-rows: auto minmax(0, 1fr); gap: 6px;
+  padding: max(6px, env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.screen.ctor:has(.proj-tab) .ctor-head { padding: 0 8px 4px; gap: .3rem 1rem; }
+.screen.ctor:has(.proj-tab) .ctor-head h1 { font-size: 1.15rem; }
+.screen.ctor:has(.proj-tab) .ctor-head .btn { padding-block: .2rem; font-size: 13px; }
+.ctor-body:has(.proj-tab) { gap: 0; align-items: stretch; min-height: 0; }
+.proj-tab { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) min(420px, 45%); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.proj-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); font-size: 13px; line-height: 1.35; }
+.proj-bar { display: flex; flex-direction: column; gap: 4px; flex: none; padding: 8px 8px 4px; }
+.proj-bar .proj-status:empty { display: none; }
+.proj-tabs { display: grid; grid-template-columns: repeat(3, 1fr); flex: none; border-bottom: 1px solid var(--line); }
+.proj-tabs button { font: inherit; font-weight: 600; color: var(--dim); background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 4px; cursor: pointer; }
+.proj-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--hot); }
+.proj-page { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.proj-page > * { flex: none; }
+.proj-page[hidden] { display: none; }
+.proj-page h2, .proj-page h3 { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12px; font-weight: 700; }
+.proj-page h2 { padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.proj-page h3 { color: var(--dim); }
+.proj-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px 60px; align-items: center; gap: 6px; min-height: 22px; }
+.proj-row[hidden] { display: none; }
+.proj-row > :first-child { color: var(--dim); font-size: 12px; min-width: 0; }
+.proj-row > .proj-wide { grid-column: 2 / -1; }
+.proj-row > input[type="number"]:nth-child(2), .proj-row > input[type="checkbox"], .proj-row > input[type="color"] { grid-column: 2; justify-self: start; }
+.proj-row > input[type="number"]:nth-child(2) { grid-column: 3; }
+.proj-row input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--hot); }
+.proj-panel select, .proj-panel input[type="text"], .proj-panel input[type="number"] { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; font-size: 12px; color: var(--ink); background: var(--bg); border: 1px solid var(--line-hi); border-radius: 4px; padding: 2px 4px; }
+.proj-panel input.proj-num { text-align: right; appearance: textfield; -moz-appearance: textfield; }
+.proj-panel input.proj-num::-webkit-inner-spin-button, .proj-panel input.proj-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.proj-panel input[type="text"]:disabled { color: var(--dim); border-color: var(--line); }
+.proj-panel input[type="color"] { width: 100%; height: 22px; padding: 0; background: var(--bg); border: 1px solid var(--line-hi); border-radius: 4px; cursor: pointer; }
+.proj-panel input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--hot); }
+.proj-tip { font: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.proj-info { flex: none; width: 15px; height: 15px; padding: 0; border: 1px solid var(--line-hi); border-radius: 50%; background: none; color: var(--dim); font: italic 700 10px/13px Georgia, serif; cursor: help; }
+.tip p { margin: 0; }
+.tip p + p { margin-top: .4rem; }
+.proj-panel .btn-sm { padding: 3px 9px; font-size: 12px; border-radius: 6px; }
+.proj-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.proj-actions .btn[aria-disabled="true"], .proj-add .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.proj-actions [hidden] { display: none; }
+.proj-check { display: flex; align-items: center; gap: 5px; margin-right: 8px; }
+.proj-status { margin: 0; color: var(--dim); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.proj-status:empty { display: none; }
+.proj-phases { display: flex; flex-direction: column; gap: 4px; }
+.proj-section { min-width: 0; border-top: 1px solid var(--line); padding-top: 2px; }
+.proj-panel summary { display: flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; list-style: none; font-size: 12px; font-weight: 600; }
+.proj-panel summary::-webkit-details-marker { display: none; }
+.proj-panel summary::before { content: "\25B8"; flex: none; width: 10px; color: var(--blue); }
+.proj-panel details[open] > summary::before { content: "\25BE"; }
+.proj-count { color: var(--dim); font-weight: 400; }
+.proj-effects { display: flex; flex-direction: column; gap: 4px; }
+.proj-effect { min-width: 0; padding: 0 5px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, .025); }
+.proj-effect .proj-name { flex: 1; min-width: 0; }
+.proj-unused .proj-name { color: var(--dim); text-decoration: line-through; }
+.proj-effect .proj-rows { padding-bottom: 5px; }
+.proj-rows { display: flex; flex-direction: column; gap: 3px; }
+.proj-op { flex: none; min-width: 22px; height: 19px; padding: 0 4px; font: inherit; font-size: 11px; color: var(--ink); background: var(--bg); border: 1px solid var(--line-hi); border-radius: 4px; cursor: pointer; }
+.proj-op:hover, .proj-op:focus-visible { border-color: var(--hot); }
+.proj-op-remove:hover, .proj-op-remove:focus-visible { border-color: #ff6b5e; }
+.proj-op[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
+.proj-add { display: flex; gap: 4px; margin: 4px 0 6px; }
+.proj-add select { flex: 1; }
+.proj-later { display: flex; justify-content: space-between; padding: 5px 0; font-weight: 600; }
+.proj-later span + span { color: var(--dim); font-weight: 400; }
+.proj-stage { position: relative; min-width: 0; min-height: 0; background: #000; border: 1px solid var(--line); border-width: 1px 1px 0 0; overflow: hidden; }
+.proj-stage canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.proj-views { position: absolute; z-index: 1; inset: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
+.proj-view { display: flex; flex-direction: column; justify-content: space-between; align-items: center; min-width: 0; cursor: grab; touch-action: none; user-select: none; }
+.proj-view:active { cursor: grabbing; }
+.proj-view:focus-visible { outline: 2px solid var(--hot); outline-offset: -2px; }
+.proj-view + .proj-view { border-left: 1px solid var(--line); }
+.proj-pick { align-self: stretch; display: flex; align-items: center; gap: 6px; padding: 4px; color: var(--dim); font-size: 12px; }
+.proj-pick select { min-width: 0; max-width: 100%; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-hi); border-radius: 4px; padding: 2px 4px; cursor: pointer; text-overflow: ellipsis; }
+.proj-pick span { white-space: nowrap; }
+.proj-reset { margin-bottom: 6px; font-size: 12px; padding: 2px 10px; }
+@media (max-width: 760px) {
+  .screen.ctor:has(.proj-tab) { height: auto; grid-template-rows: auto auto; }
+  .proj-tab { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .proj-stage { height: 55vh; }
+  .proj-page { overflow: visible; }
+  .proj-pick { flex-direction: column; gap: 2px; padding: 3px 2px; }
+  .proj-pick select { width: 100%; }
+  .proj-reset { padding-left: .5rem; padding-right: .5rem; }
+}
+@media (pointer: coarse) {
+  .proj-tabs button, .proj-panel summary, .proj-row, .proj-check, .proj-later { min-height: 44px; }
+  .proj-panel .btn-sm, .proj-panel select, .proj-panel input[type="number"], .proj-panel input[type="text"], .proj-pick select, .proj-view .proj-reset { min-height: 44px; }
+  .proj-panel select, .proj-panel input[type="number"], .proj-panel input[type="text"] { font-size: 16px; }
+  .proj-panel input[type="color"] { height: 36px; }
+  .proj-panel input[type="range"] { height: 44px; }
+  .proj-panel input[type="checkbox"] { width: 1.3rem; height: 1.3rem; }
+  .proj-op { min-width: 34px; height: 34px; }
+  .proj-info { width: 24px; height: 24px; line-height: 22px; font-size: 14px; }
+  .proj-tip { min-height: 44px; }
+}
+
+/* combat header: kept low (80% of its earlier height). Phones and other touch screens first, then the desktop. */
+.screen.battle.combat .bf-bar { box-sizing: border-box; padding: 17px .5rem 0; gap: 1px .5rem; align-items: center; align-content: flex-start; }
+.screen.battle.combat .bf-bar .sim-controls { display: contents; }                /* one flow with the links, so they need no row of their own */
+.screen.battle.combat .bf-bar { column-gap: .25rem; }
+.screen.battle.combat .bf-bar .sim-scales { gap: 2px; }
+.screen.battle.combat .bf-bar .btn { padding-inline: .5rem; }
+.screen.battle.combat .bf-bar .btn-link { font-size: .82rem; display: inline-flex; align-items: center; }
+.screen.battle.combat .bf-bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }     /* read out, takes no row */
+.screen.battle.combat .bf-bar select { width: 7rem; }
+.screen.battle.combat .bf-bar .btn, .screen.battle.combat .bf-bar select { box-sizing: border-box; height: 41px; min-height: 0; padding-block: 0; }
+@media (max-height: 480px) and (orientation: landscape) { .screen.battle.combat .bf-bar .btn, .screen.battle.combat .bf-bar select { height: 36px; } }
+.bf-seed { display: none; }                 /* the battle's seed: desktop only */
+@media (pointer: fine) and (min-width: 701px) and (min-height: 481px) {
+  .screen.battle.combat .bf-bar { flex: none; flex-wrap: nowrap; height: 63px; padding: 17px 10.5rem 7px .9rem; }
+  .screen.battle.combat .bf-bar .sim-controls { display: flex; flex-wrap: nowrap; }
+  .screen.battle.combat .bf-bar select { width: auto; }
+  .screen.battle.combat .bf-bar .btn, .screen.battle.combat .bf-bar select { height: 36px; font-size: .85rem; white-space: nowrap; }
+  .screen.battle.combat .bf-bar .btn-link { display: inline-flex; align-items: center; }
+  .screen.battle.combat .bf-bar h1 { position: static; width: auto; height: auto; overflow: visible; clip-path: none; margin: 0 .4rem 0 0; }
+  .bf-seed { position: absolute; top: 22px; right: .9rem; display: flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--dim); }
+}
+@media (pointer: fine) and (min-width: 701px) and (max-width: 1200px) and (min-height: 481px) {
+  .screen.battle.combat .bf-bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .screen.battle.combat .bf-bar { gap: .35rem; padding-left: .5rem; }
+  .screen.battle.combat .bf-bar .sim-controls, .screen.battle.combat .bf-bar .sim-scales { gap: .2rem; }
+  .screen.battle.combat .bf-bar .btn { padding-inline: .4rem; min-width: 0; font-size: .78rem; }
+  .screen.battle.combat .bf-bar select { width: 6rem; font-size: .78rem; }
+  .screen.battle.combat .bf-bar .btn-link { padding-inline: .15rem; }
+}
+.bf-seed input { width: 7.5rem; box-sizing: border-box; height: 24px; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink); background: var(--bg); border: 1px solid var(--line-hi); border-radius: 6px; padding: 0 .35rem; }
+.bf-seed input:focus-visible { outline: 2px solid var(--hot); outline-offset: 0; }
+
+/* Cargo in a hangar's popup (js/ui/cargoList.js). The details share one cell, so the box keeps its height on hover. */
+.cargo { clear: both; width: 21rem; max-width: 100%; margin-top: .45rem; padding-top: .35rem; border-top: 1px solid var(--line); }
+.cargo [hidden] { display: none; }
+.cargo-head { display: flex; justify-content: space-between; gap: .5rem; }
+.cargo-space, .cargo-empty, .cargo-hint, .cargo-bay, .cargo dt { color: var(--dim); }
+.cargo-info { display: grid; margin: .25rem 0; }
+.cargo-info > * { grid-area: 1 / 1; visibility: hidden; margin: 0; }
+.cargo-info > .shown { visibility: visible; }
+.cargo dl { margin: 0; }
+.cargo dl div { display: flex; justify-content: space-between; gap: .5rem; }
+.cargo dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.cargo ul { list-style: none; margin: 0; padding: 0; }
+.cargo ul ul, .cargo-bay { margin-left: .8rem; }
+.cargo-list { max-height: 9.5rem; overflow-y: auto; overscroll-behavior: contain; padding: 3px; }
+.cargo-craft { display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 2rem; margin: 2px 0; padding: .15rem .45rem; font: inherit; text-align: left; color: var(--ink); background: none; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.cargo-craft.current { border-color: var(--hot); }
+.cargo-name { flex: 1; min-width: 0; }
+.cargo-flag { color: var(--hot); white-space: nowrap; }
+.cargo-size { color: var(--dim); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .cargo-craft { min-height: 2.75rem; } }
+@media (max-height: 480px) and (orientation: landscape) { .cargo { width: 32rem; } }    /* as wide as the stats */
+
+/* The order list in a hangar's popup (js/ui/hangarList.js). */
+.order { clear: both; width: 21rem; max-width: 100%; margin-top: .45rem; padding-top: .35rem; border-top: 1px solid var(--line); }
+.order[hidden] { display: none; }
+.order-list { list-style: none; max-height: 9.5rem; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 3px; }
+.order-list li { display: flex; align-items: center; gap: .3rem; margin: 2px 0; }
+.order-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.order-status { color: var(--dim); font-variant-numeric: tabular-nums; }
+.order-btn { flex: none; width: 2rem; height: 2rem; padding: 0; font: inherit; font-size: 1rem; color: var(--ink); background: none; border: 1px solid var(--line-hi); border-radius: 6px; cursor: pointer; }
+.order-btn[hidden] { display: none; }
+.order-btn[aria-disabled="true"] { opacity: .35; cursor: default; }
+@media (pointer: coarse) { .order-btn { width: 2.75rem; height: 2.75rem; } }
+@media (max-height: 480px) and (orientation: landscape) { .order { width: 32rem; } }
+
+/* A craft aboard: the path to it above the console (js/ui/aboardBar.js), and the hint in a hangar's cargo. */
+.aboard-bar { box-sizing: border-box; display: flex; flex: none; align-items: center; gap: .3rem .5rem; width: 100%; padding: .2rem .6rem; font-size: .8rem; }
+.aboard-bar[hidden], .aboard-power[hidden] { display: none; }
+.aboard-word { color: var(--hot); }
+.aboard-path { display: flex; flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; align-items: center; gap: .3rem; list-style: none; margin: 0; padding: 3px; }
+.aboard-path li { display: flex; flex: none; align-items: center; }
+.aboard-path li + li::before { content: "\203a"; color: var(--dim); margin-right: .3rem; }
+.aboard-power { flex: none; }
+@media (pointer: coarse) { .aboard-bar .btn { min-width: 44px; min-height: 44px; } }
+.cargo-info .cargo-open { margin: .15rem 0 0; color: var(--dim); }
+/* on a small screen the strip has its own row in the sheet, which grows by it */
+.combat.is-phone .obs-body > .aboard-bar { grid-area: 2 / 1 / 3 / -1; padding: 0 4px; }
+.combat.is-phone:not(.is-side) .obs-body:has(> .aboard-bar:not([hidden])) { height: calc(45cqh + 56px); }
+
+/* Dynamic-opacity lines (in place of dashed ones): 0.25 to 0.65 and back in 2.6 s. The map's lines do the same (fxMath.linePulse).
+   An element under the pointer or with the focus, or a linked part, keeps its own full highlight border. */
+@keyframes line-border { 0%, 100% { border-color: color-mix(in srgb, var(--pulse-line) 25%, transparent); } 50% { border-color: color-mix(in srgb, var(--pulse-line) 65%, transparent); } }
+@keyframes line-stroke { 0%, 100% { stroke-opacity: .25; } 50% { stroke-opacity: .65; } }
+.tm-cell[aria-disabled="true"], .part[data-state="off"] { --pulse-line: var(--dim); }
+.part-free { --pulse-line: var(--line-hi); }
+.gear .part[aria-disabled="true"] { --pulse-line: var(--dim); }
+.tm-cell[aria-disabled="true"]:not(:hover):not(:focus-visible), .part[data-state="off"]:not(:hover):not(.linked), .part-free, .gear .part[aria-disabled="true"] { animation: line-border 2.6s ease-in-out infinite; }
+.ex-curve .ex-mark, .emblem .pulse-line { stroke-opacity: .45; animation: line-stroke 2.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .tm-cell[aria-disabled="true"]:not(:hover):not(:focus-visible), .part[data-state="off"]:not(:hover):not(.linked), .part-free, .gear .part[aria-disabled="true"] { animation: none; border-color: color-mix(in srgb, var(--pulse-line) 45%, transparent); }
+  .ex-curve .ex-mark, .emblem .pulse-line { animation: none; }
+}
+/* craft stats popup: role labels and the craft's markers */
+.tip-craft h4 { margin: .6rem 0 .25rem; font-size: .75rem; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+.tip-tags, .tip-markers { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.tip-tags li { border: 1px solid var(--line-hi); border-radius: 999px; padding: 0 .5rem; }
+.tip-markers button { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line-hi); border-radius: 6px; padding: .2rem .5rem; cursor: pointer; text-align: left; }
+.tip-markers button:hover, .tip-markers button:focus-visible { border-color: var(--hot); }
+.tip-markers button[aria-pressed="true"] { border-color: var(--hot); color: var(--hot); }
+@media (pointer: coarse) { .tip-markers button { min-height: 44px; } }
+.tip-none { color: var(--dim); }
+
+/* Sockets: a half-outline on a weapon in effect slots (top and left edge, faded out at 2/3), its name and colour in the card */
+[data-sock="rapidfire"] { --sock: #c77dff; }
+[data-sock="sniper"] { --sock: #ff9f43; }
+.part[data-sock]::before { content: ''; position: absolute; inset: 4px; pointer-events: none; background:
+  linear-gradient(to right, var(--sock) 35%, transparent 67%) top left / 100% 2px no-repeat,
+  linear-gradient(to bottom, var(--sock) 35%, transparent 67%) top left / 2px 100% no-repeat; }
+.sock-name { color: var(--sock); text-decoration: underline dotted; cursor: help; }
+.sock-info { display: none; color: var(--ink); }
+.sock-name:hover .sock-info, .sock-name:focus .sock-info { display: block; }
+.tip-stats dd.stat-up { color: #6fdc8c; }
+.tip-stats dd.stat-down { color: #ff8a80; }
+
+/* Choosing the slots for a part (ui/componentGrid.js) */
+.place-pick { color: var(--ink); background: var(--panel); border: 1px solid var(--line-hi); border-radius: 10px; padding: 1rem 1.1rem; width: min(22rem, calc(100% - 2rem)); }
+.place-pick[open] { display: grid; gap: .6rem; }
+.place-pick::backdrop { background: rgba(5, 7, 11, .7); }
+.place-pick h3, .place-pick p { margin: 0; }
+.place-option { display: grid; gap: .15rem; text-align: left; }
+.place-option small { color: var(--dim); }
+.gear-zones { display: grid; gap: inherit; min-width: 0; }

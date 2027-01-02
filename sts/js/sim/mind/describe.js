@@ -1,5 +1,5 @@
-/* Observer view models of a craft's mind (plan step S46): plain objects and text for the inspector. Reads only, draws no random numbers.
-   Kept apart from the DOM so that S46a to S46c can add to it. */
+/* Observer view models of a craft's mind: plain objects and text for the inspector. Reads only, draws no random numbers.
+   Kept apart from the DOM. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, mind = STS.mind;
@@ -52,11 +52,11 @@
 
   /** The live markers of the craft's team, wherever they are. */
   function describeMarkers(world, craft) {
-    return world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick).map(m => nameIn('markerTypes', m.type) + ' at '
-      + Math.round(m.pos[0]) + ', ' + Math.round(m.pos[1]) + ' \u00b7 radius ' + Math.round(m.range) + ' \u00b7 ' + Math.ceil((m.deadlineTick - world.tick) * world.dt) + ' s left');
+    return world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick).map(m => mind.markerName(m)
+      + (m.onCraft ? ': ' + m.assignees.join(', ') : ' at ' + Math.round(m.pos[0]) + ', ' + Math.round(m.pos[1]) + ' \u00b7 radius ' + Math.round(m.range)) + ' \u00b7 ' + Math.ceil((m.deadlineTick - world.tick) * world.dt) + ' s left');
   }
 
-  /** What a decision scored that has a place on the map (plan step S46a): { radius, at, refTarget, items }. at is where the craft decided;
+  /** What a decision scored that has a place on the map: { radius, at, refTarget, items }. at is where the craft decided;
       an item is { key: 'task|item', kind: 'points' | 'candidates', taskId, groupId, id, pos, score, best }. Parts to switch have no place.
       A historical decision shows no enemy positions: no candidates and no reference target. Positions are copies. */
   function mapItems(trace, opts) {
@@ -72,7 +72,7 @@
     return { radius: trace.radius, at: trace.pos.slice(), refTarget: ref && !past ? { id: ref.id, pos: ref.pos.slice() } : null, items };
   }
 
-  // ---------- S46b: every score opened down to how each factor was computed ----------
+  // ---------- every score opened down to how each factor was computed ----------
   const sumOf = lines => lines.reduce((s, l) => s + l.value, 0);
   const num = v => v == null ? 'none' : String(Math.round(v * 100) / 100 || 0);   // math
   const catalogued = (kind, id) => { const d = mind.describe(kind, id); return d && d.label || id; };
@@ -125,17 +125,36 @@
   const curveAt = (points, x) => ({ points: points.map(p => p.slice()), x, y: mind.curve(points, x) });
   const times = w => w.by != null ? ' \u00d7 ' + inputName(w.scaleBy) + ' (' + num(w.by) + ')' : '';
   const adds = l => 'This line adds ' + signed(l.value) + '.';
+  /** Yes/no inputs whose name does not say what makes them true: the full condition, with the craft's own thresholds. */
+  const WHEN = {
+    'craft.recharging': n => 'the craft is recharging (energy share fell to ' + n('c:energyRetreat') + ' and has not climbed back to ' + n('c:energyResume') + ')',
+    'craft.inDanger': n => 'an enemy is within ' + n('c:safeDistance') + ' u and own shield share is ' + n('c:lowShield') + ' or lower',
+    'craft.preservationNeeded': n => 'the craft is recharging, or an enemy is within ' + n('c:safeDistance') + ' u while own shield share is ' + n('c:lowShield') + ' or lower, or it is inside the danger zone of another craft fired at in the last ' + n('c:dangerShotSeconds') + ' s, or in or heading into a Reactor Bloom zone',
+    'craft.inDangerZone': n => 'the craft is inside the large danger zone of another craft, one in Reactor Bloom included, that was fired at in the last ' + n('c:dangerShotSeconds') + ' s',
+    'craft.bloomImminent': () => 'another craft in Reactor Bloom has the craft inside its large danger zone, or the current path crosses that zone',
+    'craft.inBloomZone': () => 'the craft is inside the large danger zone of another craft in Reactor Bloom',
+    'craft.pathIntoBloom': () => 'the craft is outside every Reactor Bloom zone, but its current path crosses one',
+    'craft.explosionThreat': n => 'the craft is inside the danger zone of a craft fired at in the last ' + n('c:dangerShotSeconds') + ' s, or in or heading into a Reactor Bloom zone',
+    'craft.energyLow': n => 'energy share is below ' + n('c:energyRetreat'),
+    'craft.powerOffWhileRecharging': n => 'the craft is recharging (energy share fell to ' + n('c:energyRetreat') + ' and has not climbed back to ' + n('c:energyResume') +
+      '), a switched on, free weapon or shield has an energy upkeep, and no enemy is within ' + n('c:safeDistance') + ' u',
+    'craft.lingeringScouted': () => 'no enemy is in the radius, and both the craft and where it is heading are inside a scouted safe area',
+    'craft.canHuntRival': n => 'there is more than one shot of energy, energy share is at least ' + n('p:concernEnergy') + ', an enemy has at least ' +
+      n('p:rivalRangeFraction') + ' of own range and costs no more than ' + n('p:rivalCostRatio') + ' of own cost divided by caution, and enemy cost against allied cost times caution is below ' + n('p:direCostBalance'),
+  };
   const WHY = {
-    flat: (l, w) => ({ rule: 'Yes/no rule: ' + signed(w.rule) + (w.scaleBy ? ' \u00d7 ' + inputName(w.scaleBy) : '') + ' when it is ' + (w.not ? 'not ' : '') + 'true that: ' + inputName(w.input) + '.',
+    none: (l, w) => ({ rule: 'Scored for each object in: ' + setName(w.query) + '.', here: 'No object counts now. ' + adds(l) }),
+    flat: (l, w) => ({ rule: 'Yes/no rule: ' + signed(w.rule) + (w.scaleBy ? ' \u00d7 ' + inputName(w.scaleBy) : '') + ' when it is ' + (w.not ? 'not ' : '') + 'true that: ' + (w.when || inputName(w.input)) + '.',
       here: 'This is ' + (w.truth ? 'true' : 'false') + (l.na ? ', so the factor does not apply.' : times(w) + '. ' + adds(l)) }),
     perObject: (l, w) => ({ rule: signed(w.rule) + (w.scaleBy ? ' \u00d7 ' + inputName(w.scaleBy) : '') + ' for each object in: ' + setName(w.query) + '.',
       here: w.who + ' is ' + num(w.x) + ' u from ' + w.from + (w.query === 'dangerZonesContainingPoint' ? '; its large danger zone reaches ' + num(w.zone) + ' u' : '') + times(w) + '. ' + adds(l) }),
     countZero: (l, w) => ({ rule: signed(w.rule) + ' when there is nothing in: ' + setName(w.query) + (w.within != null ? ', within ' + num(w.within) + ' u of ' + w.from : '') + '.',
-      here: 'None was found. ' + adds(l) }),
+      here: (w.found ? 'Found ' + w.found + '. ' : 'None was found. ') + adds(l) }),
     curve: (l, w) => ({ rule: 'A value read from a curve over the distance in u from ' + w.from + ' to each object in: ' + setName(w.query) + '. Zero values are left out.',
       here: w.who + ': ' + reading(w.points, w.x) + '. ' + adds(l), curve: curveAt(w.points, w.x) }),
-    areaCurve: (l, w) => ({ rule: 'A value read from a curve over the distance from ' + w.from + ' to the border of each area in: ' + setName(w.query) + ' (negative is inside), times the marker value. Only the strongest area counts.',
-      here: 'Marker ' + w.who + ' (radius ' + num(w.range) + ' u): ' + reading(w.points, w.x) + '; times marker value ' + num(w.scale) + '. ' + adds(l), curve: curveAt(w.points, w.x) }),
+    areaCurve: (l, w) => ({ rule: 'A value read from a curve over the distance from ' + w.from + ' to the border of each area in: ' + setName(w.query) + ' (negative is inside), times the marker value. Only the strongest area counts.' + (w.inside ? ' This factor measures from outside only.' : ''),
+      here: w.inside ? 'Strictly inside marker ' + w.who + ', so the distance to the border does not count. ' + adds(l)
+        : 'Marker ' + w.who + ' (radius ' + num(w.range) + ' u): ' + reading(w.points, w.x) + '; times marker value ' + num(w.scale) + '. ' + adds(l), curve: curveAt(w.points, w.x) }),
     curveOf: (l, w) => Object.assign({ rule: 'A value read from a curve over: ' + inputName(w.input) + (w.scaleBy ? ', then \u00d7 ' + inputName(w.scaleBy) : '') + '.' },
       w.x == null ? { here: 'There is no value to read' + (l.na ? ', so the factor does not apply.' : ', so a fixed value is used. ' + adds(l)) }
         : { here: reading(w.points, w.x) + times(w) + '. ' + adds(l), curve: curveAt(w.points, w.x) }),
@@ -160,10 +179,11 @@
     if (!why || !Object.prototype.hasOwnProperty.call(WHY, why.kind)) return { rule: 'No explanation is recorded for this line.', here: adds(line), unknown: true };
     const out = WHY[why.kind](line, why);
     if (why.weight != null) out.rule += ' The result is then multiplied by the weight of the factor, ' + num(why.weight) + '.';
+    if (why.waived) out.rule += ' A penalty from this factor does not count now, because it is true that: ' + (inputName(why.waived)) + '.';
     return out;
   }
 
-  // ---------- S46c: stored decisions and the next one ----------
+  // ---------- stored decisions and the next one ----------
   const fixed = v => v.toFixed(2);   // math
   const scored = (name, score) => name + ' ' + fixed(score);
 
@@ -198,6 +218,7 @@
   /** When the craft thinks next: { seconds, fraction (of its cycle still to go) }, or { reason } when it will not (DECISIONS D29, D14). */
   function nextThink(craft, world) {
     if (craft.condition === 'destroyed') return { reason: 'destroyed' };
+    if (craft.aboard) return { reason: 'aboard' };
     if (!STS.sim.canThink(craft)) return { reason: 'disabled' };
     if (STS.sim.isOffline(world, craft)) return { reason: 'offline' };
     if (!craft.mind || !craft.think) return { reason: 'not scheduled' };
@@ -214,22 +235,33 @@
 
   function payloadText(p) {
     if (!p) return '';
-    if (p.kind === 'marker') return (p.markerType ? nameIn('markerTypes', p.markerType) + ' \u2192 ' : '') + (p.point ? at(p.point) : '');
+    if (p.kind === 'marker') return (p.markerType ? nameIn('markerTypes', p.markerType) + ' \u2192 ' : '') + (p.point ? at(p.point) : p.targetId != null ? p.targetId : '');
     if (p.point) return at(p.point);
     if (p.targetId != null) return String(p.targetId);
     if (p.componentIds) return p.componentIds.join(', ') + (p.mode ? ' ' + p.mode : '');
     return '';
   }
 
-  /** "Goal (score) \u2192 Task \u2192 payload, placed (score); not chosen: \u2026" with the categories of the goal and of the placed task. */
+  /** A weapon group with the name of its device, "G1 \u00b7 C1 Cannon"; the id alone when the craft has no such group. */
+  function groupLabel(craft, id) {
+    const g = mind.groupsOf(craft).find(x => x.id === id);
+    if (!g) return id;
+    const names = g.devices.map(d => { const def = (g.weapon ? STS.data.weapons : STS.data.devices)[d.type]; return def && def.name || d.type; });
+    return id + ' \u00b7 ' + [...new Set(names)].map(n => { const k = names.filter(x => x === n).length; return (k > 1 ? k + '\u00d7 ' : '') + n; }).join(', ');
+  }
+  const whatKind = p => !p ? 'Target' : p.kind === 'marker' ? 'Marker' : p.point ? 'Point' : p.targetId == null && p.componentIds ? 'Parts' : 'Target';
+
+  /** A decision in short: { text (one line), goal: { name, score } | null, task: { name, score, groupId } | null, what: { label, text },
+      others: [text] (the tasks of the winning goal that were not placed), goalCategory, taskCategory }. */
   function decisionLine(trace) {
     const v = describeTrace(trace), goal = v.goals.find(g => g.winner), task = v.tasks.find(t => t.status === 'placed');
-    const list = v.tasks.filter(t => t !== task).map(t => t.name + ' ' + t.score.toFixed(2) + (t.status === 'vetoed' ? ' (vetoed)' : ''));   // math
-    const what = payloadText(trace.placed && trace.placed.payload);
-    const text = !goal ? 'nothing placed: no goal is eligible'
-      : !task ? 'nothing placed: ' + (list.join(', ') || goal.name)
-      : goal.name + ' (' + goal.total.toFixed(2) + ') \u2192 ' + task.name + (what ? ' \u2192 ' + what : '') + ', placed (' + task.score.toFixed(2) + ')' + (list.length ? '; not chosen: ' + list.join(', ') : '');   // math
-    return { text, goalCategory: goal ? goalCategory(goal.id) : '', taskCategory: task ? taskCategory(task.id) : '' };
+    const placed = task && trace.placed, payload = placed && placed.payload, what = payloadText(payload), groupId = placed && placed.groupId || null;
+    const name = task && nameIn('tasks', task.id);
+    const text = !goal ? 'nothing placed: no goal is eligible' : !task ? 'nothing placed: ' + goal.name
+      : name + (groupId ? ' \u00b7 ' + groupId : '') + (what ? ' \u2192 ' + what : '');
+    return { text, goal: goal ? { name: goal.name, score: goal.total } : null, task: task ? { name, score: task.score, groupId } : null,
+      what: { label: whatKind(payload), text: what }, others: v.tasks.filter(t => t !== task).map(t => t.name + ' ' + fixed(t.score) + (t.status === 'vetoed' ? ' (vetoed)' : '')),
+      goalCategory: goal ? goalCategory(goal.id) : '', taskCategory: task ? taskCategory(task.id) : '' };
   }
 
   /** The line under a task that says which point or candidate was chosen; it is not part of the task score. */
@@ -242,19 +274,27 @@
   /** The craft's team markers that reach into its evaluation radius. */
   function markerRows(world, craft) {
     const radius = craft.mind.settings.evaluationRadius;
-    return world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick).map(m => ({ m, d: mind.borderDistance([craft.x, craft.y], m) }))
-      .filter(x => x.d <= radius).map(({ m, d }) => ({ name: m.id + ' ' + nameIn('markerTypes', m.type),
+    return world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick).map(m => ({ m, d: m.onCraft ? 0 : mind.borderDistance([craft.x, craft.y], m) }))
+      .filter(x => x.m.onCraft || x.d <= radius).map(({ m, d }) => ({ name: m.id + ' ' + mind.markerName(m),
         meta: 'by ' + m.craftId + ', value ' + m.value + ', range ' + Math.round(m.range) + ' u, assignees: ' + (m.assignees.join(', ') || 'none'),
-        where: d <= 0 ? 'inside' : Math.round(d) + ' u to border', left: ((m.deadlineTick - world.tick) * world.dt).toFixed(1) + ' s left' }));
+        where: m.onCraft ? 'on its craft' : d <= 0 ? 'inside' : Math.round(d) + ' u to border', left: ((m.deadlineTick - world.tick) * world.dt).toFixed(1) + ' s left' }));
+  }
+
+  /** The actions a queued or ended task ordered, equal ones once; never the task's name. */
+  function actionText(world, craft, task) {
+    const texts = [...new Set(Object.values(task.orders || {}).map(o => STS.sim.orderText(world, craft, o)))];
+    if (texts.length) return texts.join(', ');
+    const p = task.payload, what = payloadText(p);
+    return p && p.kind === 'hold' ? 'Hold position' : 'No action yet' + (what ? ' \u2192 ' + what : '');
   }
 
   /** One card per component that has or had tasks: { label, category, live: [], ended: [] (last 5) }. */
   function queueCards(world, craft) {
     const q = craft.mind.tasks, ids = new Set(['hull', 'marker', ...mind.groupsOf(craft).map(g => 'weaponGroup:' + g.id), ...Object.keys(q)]);
-    return [...ids].map(c => ({ label: c.startsWith('weaponGroup:') ? 'weapon group ' + c.split(':')[1] : c, category: componentCategory(c),
-      live: (q[c] || []).map((i, n) => ({ n: n + 1, name: nameIn('tasks', i.taskId), what: payloadText(i.payload), cancel: i.cancelWhen.map(x => catalogued('cancels', x.id)).join(', '),
+    return [...ids].map(c => ({ label: c.startsWith('weaponGroup:') ? groupLabel(craft, c.split(':')[1]) : c, category: componentCategory(c),
+      live: (q[c] || []).map((i, n) => ({ n: n + 1, action: actionText(world, craft, i), cancel: i.cancelWhen.map(x => catalogued('cancels', x.id)).join(', '),
         state: i.started ? 'running' : 'waiting', left: ((i.deadlineTick - world.tick) * world.dt).toFixed(1) + ' s left' })),
-      ended: craft.mind.ended.filter(e => e.component === c).slice(-5).reverse().map(e => ({ name: nameIn('tasks', e.taskId), reason: 'ended: ' + e.reason, time: 'at ' + (e.tick * world.dt).toFixed(1) + ' s' })) }));   // math
+      ended: craft.mind.ended.filter(e => e.component === c).slice(-5).reverse().map(e => ({ action: actionText(world, craft, e), reason: 'ended: ' + e.reason, time: 'at ' + (e.tick * world.dt).toFixed(1) + ' s' })) }));   // math
   }
 
   /** What could change a score, from the factor definitions: [{ sign, label, note, now }]. lines: those of the shown decision. */
@@ -268,6 +308,6 @@
     });
   }
 
-  Object.assign(mind, { goalCategory, taskCategory, componentCategory, categoryName, decisionLine, bestItem, markerRows, queueCards, criteria });
+  Object.assign(mind, { factorWhen: WHEN, groupLabel, goalCategory, taskCategory, componentCategory, categoryName, decisionLine, bestItem, markerRows, queueCards, criteria });
   Object.assign(mind, { decisionSummary, historyRows, heldTrace, nextThink, explainFactor, describeTrace, describeRole, describeQueues, describeMarkers, mapItems, pointDetails, ranked, explain });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

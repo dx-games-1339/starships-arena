@@ -13,6 +13,15 @@
     if (!keepMatch) S.match = null;
   };
 
+  /* The page scale is frozen: Ctrl / Cmd with the wheel or with + - 0, and pinching, change neither the page nor the game. Caught on the window before any
+     screen sees it, so the map does not zoom on Ctrl + wheel either; the plain wheel, the plain keys and a two finger pinch on a map canvas work as before.
+     The zoom in the browser's own menu cannot be blocked by a page. */
+  const ZOOM_KEYS = new Set(['+', '=', '-', '_', '0']);
+  const swallow = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+  addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) swallow(e); }, { capture: true, passive: false });
+  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && ZOOM_KEYS.has(e.key)) swallow(e); }, { capture: true });
+  for (const type of ['gesturestart', 'gesturechange']) addEventListener(type, swallow, { capture: true, passive: false });   // Safari pinch
+
   let current = null;                       // { name, screen } currently mounted
 
   /** h('div', {class:'x', onclick: fn}, 'text', childNode) -> HTMLElement */

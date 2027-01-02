@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Headless balancing runner (plan step 15). Plays many battles with no screen and prints what happened.
+/* Headless balancing runner. Plays many battles with no screen and prints what happened.
      node tools/balance.js random  [options]            AI fleet against AI fleet, random every match (is the game fair? how long does a fight last? what wins?)
      node tools/balance.js duel --a "<fleet>" --b "<fleet>" [options]   two fixed fleets, sides swapped between matches
      node tools/balance.js economy [options]            price table against the spec targets, then every standard fleet type against every other

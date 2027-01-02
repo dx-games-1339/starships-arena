@@ -99,7 +99,7 @@
           const dirBtn = (label, dx, dy) => h('button', { type: 'button', class: 'btn btn-sm', 'data-fk': 'n-' + label, 'aria-label': 'Move ' + label.toLowerCase() + ' ' + step + ' units', onclick: () => nudge(sel.id, dx, dy, false) }, label);
           detail = h('section', { class: 'dep-detail', 'aria-labelledby': 'dep-h' },
             h('h3', { id: 'dep-h' }, 'Craft ' + n + ': ' + hullName(sel.id)),
-            h('dl', { class: 'orders' }, [['Equipment', c.equipment.length ? c.equipment.map(id => D().equipment[id].name).join(', ') : 'None']].concat([['Role', c.config.role.charAt(0).toUpperCase() + c.config.role.slice(1)], ...Object.entries(D().decisions.craftValues).map(([k, v]) => [v.label, String(STS.fleet.valueOf(c.config, k))])]).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v)))),
+            h('dl', { class: 'craft-facts' }, [['Equipment', c.equipment.length ? c.equipment.map(id => D().equipment[id].name).join(', ') : 'None']].concat([['Role', c.config.role.charAt(0).toUpperCase() + c.config.role.slice(1)], ...Object.entries(D().decisions.craftValues).map(([k, v]) => [v.label, String(STS.fleet.valueOf(c.config, k))])]).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v)))),
             posText,
             h('div', { class: 'xy' }, h('label', { for: 'pos-x' }, 'X'), xIn, h('label', { for: 'pos-y' }, 'Y'), yIn),
             msg,

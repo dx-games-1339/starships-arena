@@ -1,4 +1,4 @@
-/* The strict check of role data (role builder step F1): nothing the engine would crash on, ignore or silently read as something else.
+/* The strict check of role data (docs/ed/ROLE-BUILDER.md): nothing the engine would crash on, ignore or silently read as something else.
    Returns problems as text and never throws, whatever it is given. Pure. */
 (function (root) {
   'use strict';
@@ -21,7 +21,7 @@
     perObject: { of: ['ship', 'marker'], required: ['query', 'value'], optional: ['scaleBy'] },
     countZero: { of: ['ship', 'marker'], required: ['query', 'value'], optional: ['within'] },
     curve: { of: ['ship', 'marker'], required: ['query', 'points'], optional: [] },
-    areaCurve: { of: ['marker'], required: ['query', 'points'], optional: [] },
+    areaCurve: { of: ['marker'], required: ['query', 'points'], optional: ['outsideOnly'] },
     curveOf: { input: 'number', required: ['input', 'points'], optional: ['args', 'scaleBy', 'whenMissing'] },
     valueFrom: { input: 'number', required: ['input'], optional: ['args', 'scale', 'scaleBy'] },
     bestOf: { of: ['ship'], required: ['query', 'factors'], optional: [] },
@@ -92,7 +92,7 @@
     function factor(f, at, have, scope, nested) {
       const kind = own(KINDS, f.kind);
       if (!kind) return bad(at, 'unknown factor kind ' + show(f.kind));
-      fields(f, at, ['id', 'label', 'kind'].concat(kind.required), ['weight'].concat(kind.optional));
+      fields(f, at, ['id', 'label', 'kind'].concat(kind.required), ['weight', 'waivedWhen'].concat(kind.optional));
       if (f.label !== undefined && !isText(f.label)) bad(at, 'label must be text');
       if (f.weight !== undefined) wide(f.weight, at + ' weight');
       if (f.not !== undefined) flag(f.not, at + ' not');
@@ -102,6 +102,7 @@
       if (f.whenMissing !== undefined) score(f.whenMissing, at + ' whenMissing');
       if (f.within !== undefined) number(f.within, at + ' within', atLeast(0));
       if (f.points !== undefined && kind.required.includes('points')) points(f.points, at);
+      if (f.waivedWhen !== undefined) input(f.waivedWhen, 'bool', have, at + ' waivedWhen', undefined, scope);
       let item = null;
       if (kind.of && f.query !== undefined) {
         const set = named('sets', f.query, at);
@@ -160,16 +161,14 @@
       fields(a, at, ['radius'], ['marker', 'ally']);
       if ((a.marker === undefined) === (a.ally === undefined)) bad(at, 'around needs either a marker or an ally');
       if (a.marker !== undefined && !own(d.markerTypes, a.marker)) bad(at, 'unknown marker type ' + show(a.marker));
+      else if (a.marker !== undefined && own(d.markerTypes, a.marker).onCraft) bad(at, 'a marker on a craft has no position: ' + show(a.marker));
       if (a.ally !== undefined && a.ally !== 'needAlly') bad(at, 'unknown ally ' + show(a.ally));
       if (a.ally === 'needAlly') scope.settings.push({ k: 'clusterEnergyShare', at: at + ' (needAlly)' });
       if (!(a.radius === 'marker' && a.marker !== undefined)) number(a.radius, at + ' radius', atLeast(1));
     }
     function samples(s, at, scope) {
-      if (!isObject(s)) {
-        const max = ((d.craftValues || {}).intelligence || {}).max;   // the most sample points a craft can have
-        if (!Number.isInteger(s) || s < 1 || s > max) bad(at, 'samples must be a whole number from 1 to ' + max + ', or an input');
-        return;
-      }
+      // never a fixed number: a craft places as many points as its intelligence allows
+      if (!isObject(s)) return bad(at, 'samples must be an input such as craft.intelligence, not a fixed number');
       fields(s, at, ['input'], ['args']);
       const entry = input(s.input, 'number', [], at, s.args, scope);
       if (entry && !entry.count) bad(at, s.input + ' cannot set the number of samples');
@@ -186,6 +185,7 @@
         if (rule === 'points') factors(v, where, ['point'], scope);
         else if (rule === 'ships') factors(v, where, ['ship', 'group'], scope);
         else if (rule === 'parts') factors(v, where, ['part'], scope);
+        else if (rule === 'crafts') factors(v, where, ['ship'], scope);
         else if (rule === 'samples') samples(v, where, scope);
         else if (rule === 'around') around(v, where, scope);
         else if (rule === 'flag') flag(v, where);
@@ -230,7 +230,9 @@
       const r = own(d.roles, id), at = 'role ' + id;
       if (!isObject(r)) return bad(at, 'unknown role');
       header(r, id, at);
-      fields(r, at, ['id', 'name', 'goals'], ['standoffFraction', 'hint', 'needs']);
+      fields(r, at, ['id', 'name', 'goals'], ['standoffFraction', 'hint', 'needs', 'tags']);
+      if (r.tags !== undefined && !(Array.isArray(r.tags) && r.tags.every(isId) && new Set(r.tags).size === r.tags.length))
+        bad(at, 'tags must be a list of different words of letters, digits and _');
       if (r.hint !== undefined && !isText(r.hint)) bad(at, 'hint must be text');
       if (r.needs !== undefined && !(Array.isArray(r.needs) && r.needs.every(n => NEEDS.includes(n)) && new Set(r.needs).size === r.needs.length))
         bad(at, 'needs must be a list of ' + NEEDS.join(', '));

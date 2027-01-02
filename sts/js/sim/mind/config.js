@@ -1,4 +1,4 @@
-/* Role constants (plan step S18, rule R1): every number a role reads has a key, a schema row and a per-craft, per-role override in
+/* Role constants (rule R1): every number a role reads has a key, a schema row and a per-craft, per-role override in
    craft.config.roleConst[roleId]. Keys: g:<goal>/..., t:<task>/..., a:<actionType>/<name>, p:<setting>, c:<constant>. */
 (function (root) {
   'use strict';

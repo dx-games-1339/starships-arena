@@ -1,4 +1,4 @@
-/* The AI opponent (step 15, spec 1.3 and 13 item 7): a random but legal fleet for a budget, and its automatic deployment.
+/* The AI opponent (spec 1.3): a random but legal fleet for a budget, and its automatic deployment.
    Pure and seeded: no DOM, no three.js, no Math.random, no Date. The same seed, budget and map always give the same fleet and the same positions.
    Loaded after deploy.js (it uses deploy's placement rules). Tunable numbers are in STS.data.deploy.ai.
 

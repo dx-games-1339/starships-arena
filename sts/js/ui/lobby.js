@@ -29,7 +29,6 @@
       const budget = () => player().budget;
       const hullOf = c => D().hulls[c.hull];
       const eqName = id => D().equipment[id].name;
-      const zoneName = z => z.charAt(0).toUpperCase() + z.slice(1);
       const hasWeapon = c => c.equipment.some(id => D().equipment[id].type === 'weapon');
       const craftCost = c => R().validateCraft(c).cost;
 
@@ -146,40 +145,42 @@
       }
 
       function equipmentControls(c, i) {
-        const detail = e => e.type === 'module' ? '+' + e.generation + '/s, capacity ' + fmt(e.energyMax)
+        const slotsOf = e => e.zone === 'split' ? e.split.exterior + ' exterior + ' + e.split.interior + ' interior slots' : plural(e.slots, 'slot');
+        const detail = e => e.kind === 'hangar' ? 'Carries craft up to ' + fmt(e.space) + ' hull points, within ' + e.range + ' u'
+          : e.type === 'module' ? '+' + e.generation + '/s, capacity ' + fmt(e.energyMax)
           : e.type === 'device' ? 'Moves ' + e.transferRate + ' energy/s to an ally within ' + e.range + ' u'
           : e.type === 'weapon'
           ? 'Impact ' + e.impact + ', best range ' + fmt(e.preferredRange) + ', max ' + fmt(e.maxRange)
-          : 'Strength ' + e.strength + ', integrity ' + e.integrity;
+          : 'Shield points ' + e.integrity;
         const slotBar = z => h('p', { class: 'slots' },
-          h('span', { class: 'zone' }, zoneName(z.zone)),
+          h('span', { class: 'zone' }, z.name),
           h('span', { class: 'cells', 'aria-hidden': 'true' }, Array.from({ length: z.total }, (_, k) => h('span', { class: 'cell' + (k < z.used ? ' full' : '') }))),
           z.used + ' of ' + plural(z.total, 'slot') + ' used');
         const card = e => {
           const can = F().canAddEquipment(crafts(), c.id, e.id, budget());
           return h('li', { class: 'card' }, h('h5', null, e.name),
-            h('p', { class: 'rmeta' }, plural(e.slots, 'slot') + ' \u00b7 ' + e.cost + ' pts'), h('p', { class: 'rmeta' }, detail(e)),
+            h('p', { class: 'rmeta' }, slotsOf(e) + ' \u00b7 ' + e.cost + ' pts'), h('p', { class: 'rmeta' }, detail(e)),
             act('Add ' + e.name, {
               cls: 'btn-sm', fk: 'add-' + e.id, aria: 'Add ' + e.name + ' to craft ' + (i + 1), reason: can.ok ? null : can.reason,
-              onclick: () => { setCrafts(F().addEquipment(crafts(), c.id, e.id, budget()).crafts); announce(e.name + ' added.'); render('add-' + e.id); }
+              onclick: () => STS.ui.choosePlace(c.hull, c.equipment, c.placement, e.id, p => { setCrafts(F().addEquipment(crafts(), c.id, e.id, budget(), p).crafts); announce(e.name + ' added.'); render('add-' + e.id); })
             }));
         };
-        const zones = R().placeSlots(c.hull, c.equipment).zones;
+        const { zones, socks } = R().placeSlots(c.hull, c.equipment, c.placement);
         return h('div', { class: 'equip' },
           h('h3', null, 'Equipment'),
-          F().slotCounts(c).map(slotBar),
+          R().slotRows(c.hull, c.equipment, c.placement).map(r => slotBar({ zone: r.key, name: r.name, used: r.used, total: r.size })),
           h('p', { class: 'hint' }, F().energyText(c)),
           c.equipment.length
-            ? h('ul', { class: 'installed' }, c.equipment.map((id, k) => h('li', null, h('span', null, eqName(id) + ' (' + plural(D().equipment[id].slots, zones[k] + ' slot') + ', ' + D().equipment[id].cost + ' pts)'),
+            ? h('ul', { class: 'installed' }, c.equipment.map((id, k) => h('li', null, h('span', null, eqName(id) + ' (' + (zones[k] === 'split' ? slotsOf(D().equipment[id]) : plural(D().equipment[id].slots, (socks[k] ? D().socketEffects[socks[k]].name.toLowerCase() : zones[k]) + ' slot')) + ', ' + D().equipment[id].cost + ' pts)'),
                 h('button', {
                   type: 'button', class: 'btn btn-sm', 'data-fk': 'rm-' + k, 'aria-label': 'Remove ' + eqName(id) + ' from craft ' + (i + 1),
                   onclick: () => { setCrafts(F().removeEquipment(crafts(), c.id, k).crafts); announce(eqName(id) + ' removed and refunded.'); render('add-' + id); }
                 }, 'Remove'))))
             : h('p', { class: 'empty' }, 'Nothing installed.'),
-          [['any', 'Weapons', 'Exterior or interior slots, all of one kind. Placed automatically, exterior first.'], ['interior', 'Shields', 'Interior slots only.', 'shield'],
-            ['interior', 'Energy', 'Reactors and batteries. Interior slots only.', 'module'], ['any', 'Devices', 'Exterior or interior slots.', 'device']].flatMap(([zone, title, hint, type = 'weapon']) => [
+          [['interior', 'Sockets', 'Take interior slots, add exterior slots. Removing one removes what used its slots.', 'socket'], ['any', 'Weapons', 'Exterior or interior slots, all of one kind. You choose the slots when there is more than one option.'], ['interior', 'Shields', 'Interior slots only.', 'shield'],
+            ['interior', 'Energy', 'Reactors and batteries. Interior slots only.', 'module'], ['any', 'Devices', 'Exterior or interior slots. A hangar takes some of each.', 'device']].flatMap(([zone, title, hint, type = 'weapon']) => [
             h('h4', null, title), h('p', { class: 'hint' }, hint),
-            h('ul', { class: 'cards small' }, Object.values(D().equipment).filter(e => e.zone === zone && e.type === type).map(card))
+            h('ul', { class: 'cards small' }, Object.values(D().equipment).filter(e => (e.zone === zone || (e.zone === 'split' && zone === 'any')) && e.type === type).map(card))
           ]));
       }
 

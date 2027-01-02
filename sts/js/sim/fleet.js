@@ -73,7 +73,7 @@
     if (s.count >= s.max) return { ok: false, reason: 'The fleet is full (' + s.max + ' craft).', crafts };
     if (cost > s.remaining) return { ok: false, reason: 'Not enough points: a copy costs ' + fmt(cost) + ', ' + fmt(s.remaining) + ' left.', crafts };
     if (crafts.some(c => c.id === newId)) return { ok: false, reason: 'Duplicate craft id.', crafts };
-    const copy = { id: newId, hull: src.hull, equipment: src.equipment.slice(), config: copyConfig(src.config) };
+    const copy = { id: newId, hull: src.hull, equipment: src.equipment.slice(), ...(src.placement ? { placement: src.placement.slice() } : {}), config: copyConfig(src.config) };
     return { ok: true, crafts: crafts.slice(0, i + 1).concat([copy], crafts.slice(i + 1)), craft: copy };
   }
 
@@ -91,23 +91,30 @@
   // ---------- Equipment ----------
   /** Slot counts of one craft for the lobby: [{ zone, used, total, free }] in zone order. */
   function slotCounts(craft) {
-    const used = R().validateCraft(craft).slots, total = D().hulls[craft.hull].slots;
+    const used = R().validateCraft(craft).slots, total = R().placeSlots(craft.hull, craft.equipment, craft.placement).cap;
     return R().SLOT_ZONES.map(zone => ({ zone, used: used[zone], total: total[zone], free: Math.max(0, total[zone] - used[zone]) }));
   }
 
-  /** One line with a craft's energy budget, for the lobby. */
-  function energyText(craft) {
-    const e = R().energyStats(craft.hull, craft.equipment), n = x => String(Math.round(x * 100) / 100);
-    return 'Energy: capacity ' + n(e.energyMax) + ', generation ' + n(e.generation) + '/s, upkeep ' + n(e.upkeepStill) + '/s still, ' + n(e.upkeepMoving) + '/s moving.';
+  /** One line with an energy budget (rules.energyStats), for the lobby and the Constructor. */
+  function energyLine(e) {
+    const n = x => String(Math.round(x * 100) / 100);
+    return 'Energy: capacity ' + n(e.energyMax) + ', generation ' + n(e.generation) + '/s, upkeep ' + n(e.upkeepStill) + '/s still, ' + n(e.upkeepMoving) + '/s moving'
+      + (e.workingUse ? ', ' + n(e.workingUse) + '/s more while hangars work' : '') + '.';
   }
+  const energyText = craft => energyLine(R().energyStats(craft.hull, craft.equipment, craft.placement));
 
   function canAddEquipment(crafts, craftId, equipId, budget) {
     const i = findIndex(crafts, craftId);
     if (i < 0) return { ok: false, reason: 'Unknown craft.' };
     if (!has(D().equipment, equipId)) return { ok: false, reason: 'Unknown equipment.' };
     const craft = crafts[i], e = D().equipment[equipId];
-    if (!R().placeSlots(craft.hull, craft.equipment.concat([equipId])).fits) {
+    // with the player's picks nothing installed moves; a craft without them is still arranged automatically
+    const fits = craft.placement ? R().slotOptions(craft.hull, craft.equipment, craft.placement, equipId).length > 0
+      : R().placeSlots(craft.hull, craft.equipment.concat([equipId])).fits;
+    if (!fits) {
       const [out, inside] = slotCounts(craft), n = e.slots + (e.slots > 1 ? ' slots' : ' slot');
+      if (e.zone === 'split') return { ok: false, reason: e.name + ' needs ' + e.split.exterior + ' exterior and ' + e.split.interior + ' interior slots: '
+        + out.free + ' exterior and ' + inside.free + ' interior free.' };
       return { ok: false, reason: e.zone === 'any' ? e.name + ' needs ' + n + ' of one kind: ' + out.free + ' exterior and ' + inside.free + ' interior free.'
         : e.name + ' needs ' + e.slots + ' interior slot' + (e.slots > 1 ? 's' : '') + ', ' + inside.free + ' free.' };
     }
@@ -116,11 +123,15 @@
     return { ok: true };
   }
 
-  function addEquipment(crafts, craftId, equipId, budget) {
+  function addEquipment(crafts, craftId, equipId, budget, place) {
     const can = canAddEquipment(crafts, craftId, equipId, budget);
     if (!can.ok) return { ok: false, reason: can.reason, crafts };
     const i = findIndex(crafts, craftId);
-    return { ok: true, crafts: replaceAt(crafts, i, Object.assign({}, crafts[i], { equipment: crafts[i].equipment.concat([equipId]) })) };
+    const c = crafts[i];
+    if (!place && !c.placement) return { ok: true, crafts: replaceAt(crafts, i, Object.assign({}, c, { equipment: c.equipment.concat([equipId]) })) };
+    const options = R().slotOptions(c.hull, c.equipment, c.placement, equipId);
+    const placement = R().settledPlaces(c.hull, c.equipment, c.placement).concat(options.includes(place) ? place : options[0]);
+    return { ok: true, crafts: replaceAt(crafts, i, Object.assign({}, c, { equipment: c.equipment.concat([equipId]), placement })) };
   }
 
   /** Remove the equipment at `slotIndex` of the craft's equipment list (refunded in full). */
@@ -128,7 +139,8 @@
     const i = findIndex(crafts, craftId);
     if (i < 0) return { ok: false, reason: 'Unknown craft.', crafts };
     if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= crafts[i].equipment.length) return { ok: false, reason: 'Nothing to remove there.', crafts };
-    return { ok: true, crafts: replaceAt(crafts, i, Object.assign({}, crafts[i], { equipment: crafts[i].equipment.filter((_, k) => k !== slotIndex) })) };
+    const c = crafts[i], keep = R().keptAfterRemoval(c.hull, c.equipment, slotIndex, c.placement), now = R().settledPlaces(c.hull, c.equipment, c.placement);
+    return { ok: true, crafts: replaceAt(crafts, i, Object.assign({}, c, { equipment: keep.map(k => c.equipment[k]), ...(c.placement ? { placement: keep.map(k => now[k]) } : {}) })) };
   }
 
   // ---------- Role ----------
@@ -178,7 +190,7 @@
     return out;
   }
 
-  // ---------- Role constants (S32): the editor's model. A config's overrides are roleConst[roleId][key]; STS.mind.schema lists what exists. ----------
+  // ---------- Role constants: the editor's model. A config's overrides are roleConst[roleId][key]; STS.mind.schema lists what exists. ----------
   const isObject = o => !!o && typeof o === 'object' && !Array.isArray(o);
   const overridesOf = (config, roleId) => Object.assign({}, ((config || {}).roleConst || {})[roleId]);
 
@@ -317,7 +329,7 @@
     return Object.assign({}, lobby, { stage: 'build', active: lobby.active + 1, selected: null });
   }
 
-  STS.fleet = { readConfig, roleView, setRoleConst, resetRole, applyRoleConst, exportRoleConst, importRoleConst, readyRoles, roleName, copyConfig, setConfigAll, roleWarnings, energyText,
+  STS.fleet = { readConfig, roleView, setRoleConst, resetRole, applyRoleConst, exportRoleConst, importRoleConst, readyRoles, roleName, copyConfig, setConfigAll, roleWarnings, energyText, energyLine,
     defaultConfig, valueOf, craftValuesOf, craftNumber, fleetCost, fleetState,
     canBuyHull, buyHull, sellCraft, cloneCraft, moveCraft,
     slotCounts, canAddEquipment, addEquipment, removeEquipment,

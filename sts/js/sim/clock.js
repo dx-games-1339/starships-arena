@@ -1,4 +1,4 @@
-/* Simulation clock (step 7). Pure: it never reads real time itself. The view hands it the real seconds since the last frame and
+/* Simulation clock. Pure: it never reads real time itself. The view hands it the real seconds since the last frame and
    it answers how many fixed ticks to run. Whatever the frame sizes, the same total real time gives the same total ticks, and
    the world only ever advances by whole ticks, so batching never changes a result. */
 (function (root) {

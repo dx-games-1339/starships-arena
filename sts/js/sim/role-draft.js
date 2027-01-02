@@ -1,4 +1,4 @@
-/* Role builder F4: edits on an sts-role document that is not yet in the library. Pure; the library validator judges the result. */
+/* Role builder: edits on an sts-role document that is not yet in the library. Pure; the library validator judges the result. */
 (function (root) {
   'use strict';
   const mind = (root.STS = root.STS || {}).mind;
@@ -106,6 +106,7 @@
     const k = mind.factorKinds[kind], wants = key => k.required.includes(key), takes = key => wants(key) || k.optional.includes(key);
     const f = { id: old.id, label: old.label, kind };
     if (old.weight !== undefined) f.weight = old.weight;
+    if (old.waivedWhen !== undefined) f.waivedWhen = old.waivedWhen;
     let added = [];
     if (k.of) { const c = choices(at, kind); f.query = c.sets.includes(old.query) ? old.query : c.sets[0]; }
     if (k.input) {

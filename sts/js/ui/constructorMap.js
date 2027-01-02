@@ -1,4 +1,5 @@
-/* Constructor, Maps tab. STS.ui.mapBuilder(body, state, open) -> unmount. Map units as in data/maps.js: origin bottom-left, x right, y up; level = height above the map plane. */
+/* Constructor, Scenario tab: one editor with two sets of settings, Scenario (ships) and Map. STS.ui.scenarioTab(body, state, open, ship) -> unmount.
+   STS.ui.openMap(state, mapDoc) puts a map file into it. Ctrl/Cmd+C copies the selected ship, Ctrl/Cmd+V pastes a duplicate. Map units as in data/maps.js: origin bottom-left, x right, y up; level = height above the map plane. */
 (function () {
   'use strict';
   const { h } = STS.ui;
@@ -8,6 +9,20 @@
 
   /** A scenario is edited as its map plus `ships`. */
   const flat = d => d.map ? Object.assign({}, d.map, { type: 'scenario', name: d.name, mapName: d.map.name, ships: d.ships }) : d;
+  /** The edited scenario `d` on another map: the ships stay, inside the new borders. */
+  const onMap = (d, map) => Object.assign({}, d, { width: map.width, height: map.height, sides: map.sides, zones: map.zones, items: map.items, mapName: map.name,
+    ships: d.ships.map(s => Object.assign({}, s, { x: Math.min(s.x, map.width), y: Math.min(s.y, map.height) })) });
+  const scenarioOn = map => ({ map, ships: [], name: 'New scenario' });
+  let copied = null;                        // the ship taken with Ctrl+C, as JSON; kept while the page is open
+
+  STS.ui.openMap = (state, map) => {
+    if (state.doc) {
+      const d = flat(state.doc);
+      state.history = (state.history || []).concat(JSON.stringify(d));
+      state.doc = onMap(d, JSON.parse(JSON.stringify(map)));
+    } else { state.doc = scenarioOn(map); state.history = []; }
+    state.pane = 'map';
+  };
   /** A game map (data/maps.js) as a Constructor map. */
   function fromGameMap(m) {
     const B = STS.blueprint;
@@ -17,12 +32,13 @@
   }
 
   /** Scenario tab: pick a map first, then place ships on it. */
-  STS.ui.scenarioTab = (body, state, open, built, ship) => {
+  STS.ui.scenarioTab = (body, state, open, ship) => {
     const B = STS.blueprint;
     let inner = null;
-    const start = () => { body.replaceChildren(); inner = STS.ui.mapBuilder(body, state, open, { repick, ship }); };
+    const start = () => { body.replaceChildren(); inner = editor(body, state, open, { repick, ship }); };
     const repick = () => { if (!window.confirm('Change the map? Ships that were not downloaded are lost.')) return; inner(); inner = null; state.doc = null; state.history = []; pick(); };
-    const use = map => { state.doc = { map, ships: [], name: 'New scenario' }; state.history = []; start(); };
+    const edit = doc => { state.doc = doc; state.history = []; state.pane = 'scenario'; start(); };
+    const use = (map, pane) => { state.doc = scenarioOn(map); state.history = []; state.pane = pane || 'scenario'; start(); };
     function pick() {
       const msg = h('p', { class: 'ctor-msg bad', role: 'alert' });
       const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: () => {
@@ -31,27 +47,33 @@
         if (f.size > 1024 * 1024) { msg.textContent = 'The file is too large (limit 1 MB).'; return; }
         f.text().then(text => {
           const r = B.parse(text);
-          if (!r.ok) msg.textContent = r.error; else if (r.doc.type === 'map') use(r.doc); else if (r.doc.type === 'scenario') { state.doc = r.doc; state.history = []; start(); } else open(r.doc);
+          if (!r.ok) msg.textContent = r.error; else if (r.doc.type === 'map') use(r.doc); else if (r.doc.type === 'scenario') edit(r.doc); else open(r.doc);
         }, () => { msg.textContent = 'The file could not be read.'; });
       } });
       const button = (label, onclick, cls) => h('button', { type: 'button', class: 'btn btn-sm ' + (cls || ''), onclick }, label);
-      const maps = STS.data.maps.list.concat([STS.data.maps.demo]);
+      const maps = STS.data.maps.list;
       body.replaceChildren(h('div', { class: 'ctor-panel ctor-pick' }, h('p', null, 'Load a map to start a scenario.'),
         button('Load map or scenario JSON', () => file.click(), 'btn-primary'), file, msg,
-        built() ? button('Use the map from the Maps tab', () => use(B.make('map', built().name, built()))) : '',
+        button('Start with a blank map', () => use(B.newMap(), 'map')),
+        button('Edit copy of demo', () => {
+          const r = STS.demo.copyScenario();
+          if (r.ok) edit(r.doc); else msg.textContent = r.error;
+        }),
         h('p', { class: 'ctor-label' }, 'Or pick a default map'), maps.map(m => button(m.name, () => use(fromGameMap(m))))));
     }
     if (state.doc) start(); else pick();
     return () => { if (inner) inner(); };
   };
 
-  STS.ui.mapBuilder = (body, state, open, scene) => {      // scene: the Scenario tab, { repick }; the map is locked, ships are edited
+  function editor(body, state, open, scene) {      // scene: { repick, ship }
     const B = STS.blueprint;
-    let doc = state.doc ? flat(state.doc) : B.newMap(), history = state.history || [], sel = 'z0', mode = 'move';
+    let doc = flat(state.doc), history = state.history || [], pane = state.pane || 'scenario', mode = 'move';
+    const first = { scenario: null, map: 'z0' }, last = Object.assign({}, first);   // the selection each set of settings was left with
+    let sel = first[pane];
     const timed = o => !!(o && B.EFFECTS[o.kind]);
     const span = (o, max) => timed(o) ? [-max, 2 * max] : [0, max];     // effects may sit outside the map
     const hullName = t => t.loadout ? t.loadout.name : STS.data.hulls[t.hull].name;
-    const locked = () => !!scene && !!sel && sel[0] !== 's';
+    const locked = () => !!sel && (sel[0] === 's') !== (pane === 'scenario');      // only what the shown settings are about can be moved
     const get = id => id && (id[0] === 's' ? doc.ships : id[0] === 'z' ? doc.zones : doc.items)[Number(id.slice(1))];
     const area = o => (o.shape === 'round' ? Math.PI / 4 : 1) * o.size * o.size;
     const say = (text, bad) => { msg.textContent = text; msg.className = bad ? 'ctor-msg bad' : 'ctor-msg'; };
@@ -88,30 +110,36 @@
       f.text().then(text => {
         const r = B.parse(text);
         if (!r.ok) return say(r.error + ' Your current work was not changed.', true);
-        if (r.doc.type !== (scene ? 'scenario' : 'map') && !(scene && r.doc.type === 'map')) { const no = open(r.doc); if (no) say(no + ' Your current work was not changed.', true); return; }
-        change(() => { doc = scene ? flat(r.doc.type === 'map' ? { map: r.doc, ships: [], name: r.doc.name } : r.doc) : r.doc; sel = 'z0'; }); view.frame();
+        if (r.doc.type !== 'scenario' && r.doc.type !== 'map') { const no = open(r.doc); if (no) say(no + ' Your current work was not changed.', true); return; }
+        change(() => {
+          pane = r.doc.type; mode = 'move'; sel = first[pane];
+          doc = pane === 'map' ? onMap(doc, r.doc) : flat(r.doc);
+        });
+        view.frame(); say('Loaded ' + f.name + '.' + (pane === 'map' && doc.ships.length ? ' The ships were kept.' : ''));
       }, () => say('The file could not be read.', true));
     } });
     const download = () => {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(fileDoc(), null, 2) + '\n'], { type: 'application/json' }));
-      const a = h('a', { href: url, download: (doc.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'map') + '.json' }); document.body.append(a); a.click(); a.remove();
+      const map = pane === 'map', out = map ? B.make('map', doc.mapName, doc) : fileDoc();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2) + '\n'], { type: 'application/json' }));
+      const a = h('a', { href: url, download: (out.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || (map ? 'map' : 'scenario')) + '.json' }); document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     };
-    const fileDoc = () => scene ? { format: doc.format, version: doc.version, type: 'scenario', name: doc.name, map: B.make('map', doc.mapName, doc), ships: doc.ships, ...B.rolesFor('scenario', doc) } : doc;
+    const fileDoc = () => ({ format: doc.format || 'sts-construct', version: doc.version || 2, type: 'scenario', name: doc.name, map: B.make('map', doc.mapName, doc), ships: doc.ships, ...B.rolesFor('scenario', doc) });
     /** Fight the scenario as it stands; the work stays on this tab. */
     const fight = () => {
       const r = STS.scenario.toBattle(fileDoc());
       if (!r.ok) return say(r.error, true);
       STS.resetSession(); STS.state.battle = r.battle; STS.navigate('/combat');
     };
-    const undo = btn('Undo', () => { doc = JSON.parse(history.pop()); sel = 'z0'; refresh(); });
+    const undo = btn('Undo', () => { doc = JSON.parse(history.pop()); sel = first[pane]; say(''); refresh(); });
     const stage = h('div', { class: 'ctor-stage' });
     const list = h('select', { class: 'ctor-list', size: '8', onchange: () => { sel = list.value; refresh(); } });
-    const addShip = (hull, custom) => () => {
+    const addShip = (hull, custom, preset) => () => {
+      const made = custom || preset;
       if (doc.ships.length >= 100) return say('A scenario can have at most 100 ships.', true);
       change(() => {                                                // into the team's deployment zone, side by side
         const team = Number(side.value), z = doc.zones[team], n = doc.ships.filter(s => s.team === team).length;
-        sel = 's' + (doc.ships.push({ hull, team, ...(custom ? { loadout: custom } : {}), equipment: custom ? custom.equipment.slice() : B.DEFAULT_GEAR.slice(), config: custom ? STS.fleet.copyConfig(custom.config) : STS.fleet.defaultConfig(), x: z.x, y: Math.max(0, Math.min(doc.height, z.y + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 120)), heading: team ? 180 : 0 }) - 1);
+        sel = 's' + (doc.ships.push({ hull, team, ...(custom ? { loadout: custom } : {}), equipment: made ? made.equipment.slice() : B.DEFAULT_GEAR.slice(), config: made ? STS.fleet.copyConfig(made.config) : STS.fleet.defaultConfig(), ...(made && made.placement ? { placement: made.placement.slice() } : {}), ...(made && made.weaponGroups ? { weaponGroups: made.weaponGroups.slice() } : {}), x: z.x, y: Math.max(0, Math.min(doc.height, z.y + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 120)), heading: team ? 180 : 0 }) - 1);
       });
     };
     const shipFile = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: () => {
@@ -125,13 +153,29 @@
       }, () => say('The file could not be read.', true));
     } });
     const side = h('select', null, h('option', { value: '0' }, 'Side A'), h('option', { value: '1' }, 'Side B'));
-    const adders = scene ? [h('p', { class: 'ctor-label' }, 'Add a ship'), h('label', null, 'Side', side),
+    /** One tile per pre-equipped craft (STS.presets); pointing at it shows what it carries and costs. */
+    const presetTile = p => {
+      const D = STS.data, tile = h('button', { type: 'button', class: 'btn preset', 'aria-label': 'Add ' + p.name, onclick: addShip(p.hull, null, p) },
+        h('b', { 'aria-hidden': 'true' }, D.hulls[p.hull].name.slice(0, 3)), h('span', null, p.name));
+      STS.ui.tooltip.attach(tile, () => {
+        const f = STS.ui.shipFigures(p.hull, p.equipment, p.placement), row = ([label, value]) => h('div', null, h('dt', null, label), h('dd', null, value));
+        return [h('b', null, p.name), h('div', { class: 'tip-state' }, D.hulls[p.hull].name),
+          h('dl', { class: 'tip-stats' }, [['Hull', f.hull], ['Shield', f.shield], ['Energy capacity', f.capacity], ['Energy generation', f.generation], ['Upkeep still', f.still], ['Upkeep moving', f.moving]].map(row)), h('div', { class: 'tip-slot' }, 'Equipment and cost'),
+          h('dl', { class: 'tip-stats' }, [['Hull', D.hulls[p.hull].cost], ...p.equipment.map(id => [D.equipment[id].name, D.equipment[id].cost]), ['Total', f.cost]].map(row))];
+      }, { beside: true, action: true });
+      return tile;
+    };
+    const presets = h('div', { role: 'group', 'aria-label': 'Pre-equipped craft' }, h('p', { class: 'ctor-label' }, 'Pre-equipped craft'),
+      STS.presets.length ? h('div', { class: 'ctor-add' }, STS.presets.map(presetTile)) : h('p', { class: 'ctor-label preset-none' }, 'No pre-equipped ships yet.'));
+    // the controls of each set of settings; the switch shows one of the two
+    const shipAdders = h('div', { class: 'ctor-group' }, h('p', { class: 'ctor-label' }, 'Add a ship'), presets, h('label', null, 'Side', side),
       h('div', { class: 'ctor-add' }, Object.entries(STS.data.hulls).map(([id, q]) => btn(q.name, addShip(id)))),
       h('div', { class: 'ctor-row' }, btn('Load ship JSON', () => shipFile.click()), shipFile, btn('From Ship loadout tab', () => {
         const d = scene.ship(), r = d && B.parse(JSON.stringify(d));
         if (!r || !r.ok) return say('Set up a ship on the Ship loadout tab first.', true);
         say(''); addShip('custom', r.doc)();
-      }))] : [
+      })));
+    const mapAdders = h('div', { class: 'ctor-group' },
       h('p', { class: 'ctor-label' }, 'Add to the map'),
       h('div', { class: 'ctor-add' }, btn('Round field', add('field', Object.assign({ shape: 'round', size: 800, count: 120 }, B.fieldDefaults()))), btn('Square field', add('field', Object.assign({ shape: 'square', size: 800, count: 150 }, B.fieldDefaults()))),
         btn('Gas cloud', add('gas', { size: 700, intensity: 0.7 })), btn('Object', add('object', { look: 'rock', size: 150 }))),
@@ -139,17 +183,86 @@
       h('div', { class: 'ctor-add' },
         btn('Flying object', () => add('flyby', Object.assign(B.fieldDefaults(), { shape: 'round', size: 700, count: 90, delay: 0, x: -600, y: doc.height / 2, toX: doc.width / 2, toY: doc.height / 2, speed: 150, through: false }))()),
         btn('Explosion', add('explosion', { delay: 0, size: 300, accumulate: 11, charge: 4, blast: 3, radius: 1500, force: 250 })),
-        btn('Force wave', add('wave', { delay: 0, radius: 1500, duration: 3, force: 250 })))];
-    body.append(stage, h('div', { class: 'ctor-panel ctor-side' }, top,
-      h('div', { class: 'ctor-row' }, btn('Download JSON', download, 'btn-primary'), btn('Load JSON', () => file.click()), file), msg,
-      scene ? [btn('Play scenario', fight, 'btn-primary'), h('p', { class: 'ctor-label' }, 'In the battle, placed objects are left out, and explosions and force waves do no damage.')] : '',
-      h('div', { class: 'ctor-row' }, scene ? btn('Change map', scene.repick) : btn('New map', () => { change(() => { doc = B.newMap(); sel = 'z0'; }); view.frame(); }), undo),
-      adders, h('label', null, 'Objects and effects on the map', list), props));
+        btn('Force wave', add('wave', { delay: 0, radius: 1500, duration: 3, force: 250 }))));
+    const show = next => {
+      if (next === pane) return;
+      last[pane] = sel; pane = next; mode = 'move'; sel = get(last[pane]) ? last[pane] : first[pane]; say(''); refresh();
+    };
+    const tabs = [['scenario', 'Scenario settings'], ['map', 'Map settings']].map(([id, label]) => ({ id, el: btn(label, () => show(id)) }));
+    const switcher = h('div', { class: 'ctor-switch', role: 'group', 'aria-label': 'Settings shown' }, tabs.map(t => t.el));
+    const downloadBtn = btn('', download, 'btn-primary'), loadBtn = btn('', () => file.click());
+    const playRow = h('div', { class: 'ctor-group' }, btn('Play scenario', fight, 'btn-primary'), h('p', { class: 'ctor-label' }, 'In the battle, placed objects are left out, and explosions and force waves do no damage.'));
+    const newMap = btn('New map', () => { change(() => { doc = onMap(doc, B.newMap()); sel = first.map; }); view.frame(); });
+    const changeMap = btn('Change map', scene.repick);
+    const listLabel = h('span'), listBox = h('label', null, listLabel, list);
+    const gearEditor = STS.ui.createGearEditor({
+      add: (id, placement) => change(() => {
+        const o = get(sel); o.equipment.push(id); o.placement = placement;
+        if (o.weaponGroups) o.weaponGroups = STS.rules.weaponGroups(o.equipment, o.weaponGroups.concat(0));
+      }),
+      remove: i => change(() => { const o = get(sel), hull = o.loadout || STS.data.hulls[o.hull], keep = STS.rules.keptAfterRemoval(hull, o.equipment, i, o.placement), now = STS.rules.settledPlaces(hull, o.equipment, o.placement);
+        o.placement = keep.map(k => now[k]);
+        o.equipment = keep.map(k => o.equipment[k]); if (o.weaponGroups) o.weaponGroups = keep.map(k => o.weaponGroups[k]); }),
+      setGroup: (i, number) => change(() => {
+        const o = get(sel), groups = STS.rules.weaponGroups(o.equipment, o.weaponGroups);
+        groups[i] = number; o.weaponGroups = groups;
+      })
+    });
+    body.append(stage, h('div', { class: 'ctor-panel ctor-side' }, switcher, top,
+      h('div', { class: 'ctor-row' }, downloadBtn, loadBtn, file), msg, playRow,
+      h('div', { class: 'ctor-row' }, newMap, changeMap, undo),
+      shipAdders, mapAdders, listBox, props));
+
+    // ---- copy and paste of a ship ----
+    const toast = h('div', { class: 'ctor-toast', role: 'status' });
+    document.body.append(toast);
+    let toastTimer = 0;
+    const popup = text => {
+      toast.textContent = text; toast.classList.add('shown');
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.classList.remove('shown'); toast.textContent = ''; }, 2500);
+    };
+    const shipName = i => hullName(doc.ships[i]) + ' ' + (i + 1) + ' (side ' + 'AB'[doc.ships[i].team] + ')';
+    const command = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
+    const copyShip = () => {
+      copied = JSON.stringify(get(sel));
+      popup('Copied ' + shipName(Number(sel.slice(1))) + '. Press ' + command + '+V to paste.');
+    };
+    const pasteShip = () => {
+      if (doc.ships.length >= 100) { popup('Not pasted: a scenario can have at most 100 ships.'); return; }
+      const ship = JSON.parse(copied);
+      // beside the original: the first spot below it, then above it, that no ship is on
+      const x = Math.min(ship.x, doc.width), from = Math.min(ship.y, doc.height), free = y => y >= 0 && y <= doc.height && !doc.ships.some(s => Math.hypot(s.x - x, s.y - y) < 100);
+      let y = from;
+      for (let n = 1; n <= 200 && !free(y); n++) y = from + (n % 2 ? -1 : 1) * Math.ceil(n / 2) * 120;
+      ship.x = x; ship.y = free(y) ? y : from;
+      if (pane !== 'scenario') { last[pane] = sel; pane = 'scenario'; }
+      mode = 'move';
+      change(() => { sel = 's' + (doc.ships.push(ship) - 1); });
+      popup('Pasted ' + shipName(doc.ships.length - 1) + '.');
+    };
+    const keys = e => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat) return;
+      // the letter typed; on a layout without Latin letters, the key's place
+      const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code === 'KeyC' ? 'c' : e.code === 'KeyV' ? 'v' : '';
+      if (key !== 'c' && key !== 'v') return;
+      // text fields, dialogs and selected text keep the browser's own copy and paste
+      const t = e.target;
+      if (document.querySelector('dialog[open]') || t.isContentEditable || t.matches('textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=file])')) return;
+      if (key === 'c') {
+        if (!sel || sel[0] !== 's' || String(window.getSelection())) return;
+        copyShip();
+      } else {
+        if (!copied) return;
+        pasteShip();
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', keys);
     /** Equipment and role of a scenario ship: what it will fight with when the scenario is played. */
     function shipSetup(o) {
       const D = STS.data, gear = o.equipment, hull = o.loadout || D.hulls[o.hull];
-      const place = STS.rules.placeSlots(hull, gear), e = STS.rules.energyStats(hull, gear), n = x => Math.round(x * 100) / 100;
-      const fits = Object.keys(D.equipment).filter(id => STS.rules.equipmentFits(hull.slots, gear.concat(id)));
+      const e = STS.rules.energyStats(hull, gear, o.placement);
+      gearEditor.update(hull, gear, o.weaponGroups, o.placement);
       return [choice('Role', o.config.role, STS.fleet.readyRoles().map(r => [r.id, r.name]), v => { o.config = Object.assign({}, o.config, { role: v }); }),
         ...Object.entries(D.decisions.craftValues).map(([key, v]) => h('label', null, v.label + ' (' + v.min + ' to ' + v.max + ')', h('input', { type: 'number', min: String(v.min), max: String(v.max),
           step: String(v.step), value: String(STS.fleet.valueOf(o.config, key)), onchange: e => {
@@ -164,38 +277,49 @@
           fleet: { list: () => doc.ships.filter(s => s.team === o.team),       // a side is a fleet
             replace: ships => change(() => { let n = 0; doc.ships.forEach((s, i) => { if (s.team === o.team) doc.ships[i] = ships[n++]; }); o = doc.ships[Number(sel.slice(1))]; }) }
         })),
-        h('p', { class: 'ctor-label' }, 'Slots used: exterior ' + place.used.exterior + ' of ' + hull.slots.exterior + ', interior ' + place.used.interior + ' of ' + hull.slots.interior + '.'),
-        h('p', { class: 'ctor-label' }, 'Energy: capacity ' + n(e.energyMax) + ', generation ' + n(e.generation) + '/s, upkeep ' + n(e.upkeepStill) + '/s still, ' + n(e.upkeepMoving) + '/s moving.'),
+        h('p', { class: 'ctor-label' }, STS.fleet.energyLine(e)),
         ...STS.fleet.roleWarnings(o).map(t => h('p', { class: 'ctor-label' }, 'This ship ' + t + '.')),
-        h('p', { class: 'ctor-label' }, 'Equipment (click to remove)'),
-        h('div', { class: 'ctor-row' }, gear.map((id, i) => btn(D.equipment[id].name + ' (' + place.zones[i] + ') ×', () => change(() => { gear.splice(i, 1); })))),
-        fits.length ? choice('Add equipment', '', [['', 'Choose…']].concat(fits.map(id => [id, D.equipment[id].name + ' (' + D.equipment[id].slots + ' slots)'])), v => { if (v) gear.push(v); }) : ''];
+        gearEditor.el];
     }
 
     function refresh() {
-      const name = h('input', { type: 'text', maxlength: '60', value: doc.name, onchange: () => change(() => { doc.name = name.value.slice(0, 60); }) });
-      top.replaceChildren(h('label', null, 'Map name', name),
+      const mapPane = pane === 'map';
+      for (const t of tabs) t.el.setAttribute('aria-pressed', String(t.id === pane));
+      shipAdders.hidden = playRow.hidden = changeMap.hidden = mapPane;
+      mapAdders.hidden = newMap.hidden = !mapPane;
+      downloadBtn.textContent = mapPane ? 'Download map JSON' : 'Download scenario JSON';
+      loadBtn.textContent = mapPane ? 'Load map JSON' : 'Load scenario JSON';
+      listLabel.textContent = mapPane ? 'Objects and effects on the map' : 'Ships';
+      const name = h('input', { type: 'text', maxlength: '60', value: mapPane ? doc.mapName : doc.name,
+        onchange: () => change(() => { doc[mapPane ? 'mapName' : 'name'] = name.value.slice(0, 60); }) });
+      if (mapPane) top.replaceChildren(h('label', null, 'Map name', name),
         h('div', { class: 'ctor-add' }, number('Width', doc.width, 500, 20000, v => { doc.width = v; }), number('Height', doc.height, 500, 20000, v => { doc.height = v; }),
           h('label', null, 'Sides', h('select', { disabled: true }, h('option', null, '2')))));
+      else top.replaceChildren(h('label', null, 'Scenario name', name), h('p', { class: 'ctor-label' }, 'Map: ' + doc.mapName));
       const o = get(sel), zone = !!sel && sel[0] === 'z';
       const group = (label, key, rows, name) => rows.length ? h('optgroup', { label }, rows.map(([t, i]) => h('option', { value: key + i }, name(t, i)))) : '';
-      const entries = (doc.items || []).map((t, i) => [t, i]), itemName = (t, i) => NAMES[t.kind] + ' ' + (i + 1), scroll = list.scrollTop;
-      list.replaceChildren(group('Ships', 's', (doc.ships || []).map((t, i) => [t, i]), (t, i) => hullName(t) + ' ' + (i + 1) + ' (side ' + 'AB'[t.team] + ')'),
-        group('Objects', 'i', entries.filter(e => !timed(e[0])), itemName), group('Timed effects', 'i', entries.filter(e => timed(e[0])), itemName),
-        group('Deployment zones', 'z', doc.zones.map((t, i) => [t, i]), t => 'Deployment zone ' + t.side));
+      const entries = doc.items.map((t, i) => [t, i]), itemName = (t, i) => NAMES[t.kind] + ' ' + (i + 1), scroll = list.scrollTop;
+      list.replaceChildren(...(mapPane
+        ? [group('Objects', 'i', entries.filter(e => !timed(e[0])), itemName), group('Timed effects', 'i', entries.filter(e => timed(e[0])), itemName),
+          group('Deployment zones', 'z', doc.zones.map((t, i) => [t, i]), t => 'Deployment zone ' + t.side)]
+        : [group('Ships', 's', doc.ships.map((t, i) => [t, i]), (t, i) => shipName(i))]));
       list.value = sel || ''; list.scrollTop = scroll;
       play.hidden = !timed(o);
-      if (!o) { props.replaceChildren(); undo.disabled = !history.length; return view.draw(doc, sel); }
+      undo.disabled = !history.length;
+      if (!o) { props.replaceChildren(h('p', { class: 'ctor-label' }, mapPane ? 'Select something on the map to edit it.' : 'Add a ship, or select one to edit it.')); return view.draw(doc, sel); }
       const reset = o.kind === 'field' || o.kind === 'flyby' ? btn('Reset asteroids', () => view.reset()) : '';
-      if (scene) {
-        top.replaceChildren(h('label', null, 'Scenario name', name), h('p', { class: 'ctor-label' }, 'Map: ' + doc.mapName));
-        undo.disabled = !history.length;
-        props.replaceChildren(...(sel[0] === 's' ? [
+      if (locked()) {                                                  // picked in the 3D view: it belongs to the other settings
+        const other = mapPane ? 'scenario' : 'map';
+        props.replaceChildren(h('p', { class: 'ctor-label' }, mapPane ? 'This is a ship.' : 'This is part of the map.'),
+          btn(mapPane ? 'Edit in Scenario settings' : 'Edit in Map settings', () => { const id = sel; show(other); sel = id; refresh(); }), reset);
+        return view.draw(doc, sel);
+      }
+      if (!mapPane) {
+        props.replaceChildren(
           choice('Side', String(o.team), [['0', 'Side A'], ['1', 'Side B']], v => { o.team = Number(v); }),
           h('div', { class: 'ctor-fields' }, number('X', o.x, 0, doc.width, v => { o.x = v; }), number('Y', o.y, 0, doc.height, v => { o.y = v; }), number('Heading °', o.heading, -360, 360, v => { o.heading = v; })),
           ...shipSetup(o),
-          btn('Delete ship', () => change(() => { doc.ships.splice(Number(sel.slice(1)), 1); sel = null; }), 'btn-danger')]
-          : [h('p', { class: 'ctor-label' }, 'Part of the map. Edit it on the Maps tab.'), reset]));
+          btn('Delete ship', () => change(() => { doc.ships.splice(Number(sel.slice(1)), 1); sel = null; }), 'btn-danger'));
         return view.draw(doc, sel);
       }
       const limits = timed(o) ? Object.assign({}, B.MAP_LIMITS, B.EFFECT_LIMITS) : B.MAP_LIMITS;
@@ -239,7 +363,6 @@
         o.kind === 'field' ? choice('Field shape', o.shape, [['round', 'Round'], ['square', 'Square']], v => { o.shape = v; }) : '', settings,
         o.kind === 'object' ? choice('Asteroid type', o.look, B.LOOKS.map(v => [v, 'Asteroid (' + v[0].toUpperCase() + v.slice(1) + ')']), v => { o.look = v; }) : '',
         zone ? '' : btn('Delete', () => change(() => { doc.items.splice(Number(sel.slice(1)), 1); sel = 'z0'; }), 'btn-danger'));
-      undo.disabled = !history.length;
       view.draw(doc, sel);
     }
     const within = (v, lo, hi) => Math.round(Math.max(lo, Math.min(hi, v)));
@@ -264,8 +387,11 @@
     const play = btn('Play effect now', () => view.play(), 'btn-primary ctor-play');
     stage.append(play);
     refresh(); view.frame();
-    return () => { state.doc = doc; state.history = history; view.dispose(); };
-  };
+    return () => {
+      window.removeEventListener('keydown', keys); clearTimeout(toastTimer); toast.remove(); STS.ui.tooltip.hide();
+      state.doc = doc; state.history = history; state.pane = pane; view.dispose();
+    };
+  }
 
   /** 3D map: drag an item to move it over the plane, drag empty space to turn, scroll to zoom. */
   function mapView(stage, api) {

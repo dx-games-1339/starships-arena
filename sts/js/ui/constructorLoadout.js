@@ -47,7 +47,9 @@
       return { key, input, node: h('label', null, v.label + ' (' + v.min + ' to ' + v.max + ')', input) };
     });
     const size = h('select', { onchange: () => change({ cls: Number(size.value) }) }, D.view.classes.names.map((n, i) => h('option', { value: String(i) }, n)));
-    const add = h('select', { 'aria-label': 'Add equipment', onchange: () => { const id = add.value; add.value = ''; change({ equipment: doc.equipment.concat(id) }); } });
+    const gear = STS.ui.createGearEditor({ add: (id, placement) => change({ equipment: doc.equipment.concat(id), placement }),
+      remove: i => { const keep = STS.rules.keptAfterRemoval(doc, doc.equipment, i, doc.placement), now = STS.rules.settledPlaces(doc, doc.equipment, doc.placement);
+        change({ equipment: keep.map(k => doc.equipment[k]), placement: keep.map(k => now[k]) }); } });
     const fields = Object.entries(B.STATS).map(([key, [lo, hi, label]]) => {
       const slot = key === 'exterior' || key === 'interior';
       const input = h('input', { type: 'number', min: String(lo), max: String(hi), step: 'any', onchange: () => {
@@ -66,7 +68,7 @@
       h('label', null, 'Role', role),
       values.map(v => v.node),
       btn('Role constants', () => STS.ui.roleEditor({ title: 'Role constants: ' + doc.name, get: () => doc.config, set: config => change({ config }) })),
-      summary, add,
+      summary, gear.el,
       h('p', { class: 'ctor-label' }, 'Model'),
       h('div', { class: 'ctor-row' }, btn('From Hull geometry tab', () => {
         if (!store.ship.doc) return say('Set up a ship on the Hull geometry tab first.', true);
@@ -79,17 +81,14 @@
       role.replaceChildren(...STS.fleet.readyRoles().map(r => h('option', { value: r.id }, r.name)));      // a loaded file may add roles
       nameIn.value = doc.name; role.value = doc.config.role; for (const v of values) v.input.value = STS.fleet.valueOf(doc.config, v.key); size.value = String(doc.cls); undo.disabled = !history.length;
       for (const f of fields) f.input.value = f.get();
-      const place = STS.rules.placeSlots(doc, doc.equipment), e = STS.rules.energyStats(doc, doc.equipment), n = x => Math.round(x * 100) / 100;
+      const e = STS.rules.energyStats(doc, doc.equipment, doc.placement);
       const total = doc.equipment.reduce((sum, id) => sum + D.equipment[id].cost, doc.cost);
       summary.replaceChildren(
-        h('p', null, 'Total cost ' + total + '. Slots used: exterior ' + place.used.exterior + ' of ' + doc.slots.exterior + ', interior ' + place.used.interior + ' of ' + doc.slots.interior + '.'),
-        h('p', null, 'Energy: capacity ' + n(e.energyMax) + ', generation ' + n(e.generation) + '/s, upkeep ' + n(e.upkeepStill) + '/s still, ' + n(e.upkeepMoving) + '/s moving.'),
-        h('ul', null, doc.equipment.map((id, i) => h('li', null, D.equipment[id].name + ' (' + place.zones[i] + ') ',
-          btn('Remove', () => change({ equipment: doc.equipment.filter((_, k) => k !== i) }), 'btn-danger')))));
-      add.replaceChildren(h('option', { value: '', disabled: true, selected: true }, 'Add equipment…'),
-        ...Object.values(D.equipment).map(q => h('option', { value: q.id, disabled: !STS.rules.equipmentFits(doc.slots, doc.equipment.concat(q.id)) }, q.name + ' (' + q.slots + ' slots, ' + q.cost + ')')));
+        h('p', null, 'Total cost ' + total + '.'),
+        h('p', null, STS.fleet.energyLine(e)));
+      gear.update(doc, doc.equipment, undefined, doc.placement);
     }
     refresh();
-    return () => { store.loadout = { doc, history }; if (closePreview) closePreview(); };
+    return () => { Object.assign(store.loadout, { doc, history }); if (closePreview) closePreview(); };
   };
 })();

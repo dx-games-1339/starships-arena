@@ -1,26 +1,81 @@
-/* Markers: the team-shared points on the map (plan step S21; spec 7; demo addMarker, knownMarkers, SETS). Pure. */
+/* Markers: the team-shared points on the map. Pure. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, mind = STS.mind, sim = STS.sim;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-  /** opts: { range, value, lifetime (s), assignees, targetId }. The defaults are the decision data's constants. */
+  /** "Team 2", or the type's name for a marker without a number. */
+  const markerName = m => mind.data().markerTypes[m.type].name + (m.number ? ' ' + m.number : '');
+
+  /** opts: { range, value, lifetime (s), assignees, targetId }. The defaults are the decision data's constants.
+      A marker on a craft (`onCraft` type) has no position: its assignees carry it, and pos is not read. */
   function addMarker(world, craft, type, pos, opts = {}) {
     const d = mind.data(), c = d.constants, def = d.markerTypes[type];
     if (!def) throw new Error('unknown marker type ' + type);
     if (!def.implemented) throw new Error('marker type not implemented: ' + type);
     const or = (v, fallback) => (v != null ? v : fallback);
-    const m = { id: 'mk' + (++world.markerSeq), type, pos: pos.slice(), range: or(opts.range, c.markerRange), value: or(opts.value, c.markerSafeValue),
+    const m = { id: 'mk' + (++world.markerSeq), type, range: or(opts.range, c.markerRange), value: or(opts.value, c.markerSafeValue),
       side: craft.team, craftId: craft.id, creatorAuthority: craft.mind.settings.authority, assignees: (opts.assignees || []).slice(),
-      placedTick: world.tick, deadlineTick: world.tick + Math.round(or(opts.lifetime, c.markerLifetimeSeconds) / world.dt) };
-    if (opts.targetId != null) m.targetId = opts.targetId;
+      placedTick: world.tick, deadlineTick: world.tick + Math.round(or(opts.lifetime, or(def.lifetime, c.markerLifetimeSeconds)) / world.dt) };
+    if (opts.targetId != null && !def.onCraft) m.targetId = opts.targetId;
+    if (def.onCraft) {
+      const t = world.byId.get(opts.targetId);
+      if (!t) throw new Error('marker type ' + type + ' needs a craft');
+      Object.assign(m, { onCraft: true, range: 0 });
+      if (def.onTarget) m.assignees = [t.id];   // carried by the craft it is about (Counted dead); the placer gets nothing
+      else {   // a Team marker: the placer and the craft it was put on, and whoever is assigned later
+        const teams = world.teamSeq = world.teamSeq || {};                   // numbered per side: Team 1, Team 2, ...
+        m.number = teams[m.side] = (teams[m.side] || 0) + 1;
+        if (!m.assignees.length) m.assignees = [...new Set([craft.id, t.id])];
+      }
+    } else m.pos = pos.slice();
     world.markers.push(m);
-    world.events.emit('MarkerPlaced', { markerId: m.id, markerType: type, craftId: craft.id, team: m.side, x: m.pos[0], y: m.pos[1], range: m.range });
+    world.events.emit('MarkerPlaced', { markerId: m.id, markerType: type, craftId: craft.id, team: m.side, ...(m.pos && { x: m.pos[0], y: m.pos[1] }), range: m.range, number: m.number });
     return m;
   }
 
-  /** The own side's live markers whose area reaches into the radius, even by a single point. */
-  const knownMarkers = (world, craft, radius) => world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick && dist([craft.x, craft.y], m.pos) <= radius + m.range);
+  /** The own side's live markers whose area reaches into the radius, even by a single point. A marker on a craft is known at any distance. */
+  const knownMarkers = (world, craft, radius) => world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick && (m.onCraft || dist([craft.x, craft.y], m.pos) <= radius + m.range));
+
+  /** The own side's live markers whose area does not reach the radius. Only the direction is sensed: each is a point on
+      the radius border toward the marker, with no area. */
+  const distantMarkers = (world, craft, radius) => world.markers.filter(m => m.side === craft.team && world.tick < m.deadlineTick && !m.onCraft && dist([craft.x, craft.y], m.pos) > radius + m.range)
+    .map(m => {
+      const k = radius / dist([craft.x, craft.y], m.pos);
+      return { id: m.id, type: m.type, side: m.side, craftId: m.craftId, value: m.value, assignees: m.assignees.slice(), targetId: m.targetId,
+        pos: [craft.x + (m.pos[0] - craft.x) * k, craft.y + (m.pos[1] - craft.y) * k], range: 0, distant: true };
+    });
+
+  /** The live marker this craft may change: only an assigned craft may, and being its creator gives nothing. */
+  const editableMarker = (world, craft, id) => world.markers.find(m => m.id === id && m.side === craft.team && world.tick < m.deadlineTick && m.assignees.includes(craft.id)) || null;
+
+  /** changes: any of x, y, range, value, lifetime (s, from now), targetId, data. Assignees stay as the placer set them. */
+  function modifyMarker(world, craft, id, changes) {
+    const m = editableMarker(world, craft, id), given = k => changes[k] != null;
+    if (!m) return false;
+    if (m.pos && given('x')) m.pos[0] = changes.x;
+    if (m.pos && given('y')) m.pos[1] = changes.y;
+    for (const k of ['range', 'value', 'targetId']) if (given(k)) m[k] = changes[k];
+    if (given('lifetime')) m.deadlineTick = world.tick + Math.round(changes.lifetime / world.dt);
+    if (given('data')) m.data = Object.assign({}, m.data, changes.data);
+    world.events.emit('MarkerModified', { markerId: m.id, markerType: m.type, craftId: craft.id, team: m.side });
+    return true;
+  }
+
+  /** An assigned craft brings another craft of its side into any marker, on a point or on craft. */
+  function assignMarker(world, craft, id, assigneeId) {
+    const m = editableMarker(world, craft, id);
+    if (!m || m.assignees.includes(assigneeId)) return false;
+    m.assignees.push(assigneeId);
+    world.events.emit('MarkerModified', { markerId: m.id, markerType: m.type, craftId: craft.id, team: m.side, number: m.number });
+    return true;
+  }
+
+  function clearMarker(world, craft, id) {
+    const m = editableMarker(world, craft, id);
+    if (m) removeMarker(world, m);
+    return !!m;
+  }
 
   /** A marker its craft is done with leaves the map at once; it is reported like an expired one. */
   function removeMarker(world, marker) {
@@ -36,8 +91,25 @@
   }
   sim.preSteps.push(expireMarkers);
 
+  /** After movement and damage: a destroyed craft leaves the markers it carried; a marker on craft that nobody carries goes. */
+  function updateTeams(world) {
+    for (const m of world.markers.filter(x => x.onCraft)) {
+      m.assignees = m.assignees.filter(id => world.byId.get(id).condition !== 'destroyed');
+      if (!m.assignees.length) removeMarker(world, m);
+    }
+  }
+  sim.postSteps.push(updateTeams);
+
+  /* Counted dead. Placed only by the task Mark dead (plans-marker.js), which competes on score and spends a decision. The mark is
+     carried by the dead craft. While it lasts, its side leaves that enemy out of the enemies it can see; danger zones still hold it. */
+  const DEAD = 'countedDead';
+  const countedDead = (world, side, id) => world.markers.some(m => m.type === DEAD && m.side === side && m.assignees.includes(id) && world.tick < m.deadlineTick);
+
   const ofType = type => ctx => ctx.markers.filter(m => m.type === type);
+  const distantOfType = type => ctx => ctx.distantMarkers.filter(m => m.type === type);
+  mind.registerSets({ distantMarkers: ctx => ctx.distantMarkers, distantSafeMarkers: distantOfType('scoutedSafe'),
+    distantPositionMarkers: distantOfType('takePosition'), distantPowerDrawMarkers: distantOfType('powerDraw') });
   mind.registerSets({ safeMarkers: ofType('scoutedSafe'), positionMarkers: ofType('takePosition'), knownPowerDrawMarkers: ofType('powerDraw'),
     powerDrawMarkers: ctx => ctx.markers.filter(m => m.type === 'powerDraw' && m.assignees.includes(ctx.craft.id)) });
-  Object.assign(mind, { addMarker, removeMarker, knownMarkers, expireMarkers });
+  Object.assign(mind, { countedDead, assignMarker, markerName, addMarker, removeMarker, knownMarkers, distantMarkers, editableMarker, modifyMarker, clearMarker, expireMarkers });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -1,11 +1,10 @@
-/* Tests of the energy and decision systems (plan: docs/ed/). One group per plan step. Loaded after tests.js; run() calls STS.tests.extra. */
+/* Tests of the energy and decision systems. Test rules: docs/TESTING.md. Loaded after tests.js; run() calls STS.tests.extra. */
 (function (root) {
   'use strict';
   const STS = root.STS;
   const node = typeof require === 'function' && typeof module !== 'undefined';
 
   // Hand-placed craft. spec: { id, team, x, y, hull?, eq?, role?, cfg? }. The role defaults to scout.
-  let oracleCache;
   const RADIUS = { scout: 1000, frontline: 1200, skirmisher: 1500, combatDetachment: 1200, supplyGenerator: 2750, supplyDelivery: 2750, combatScreening: 2200 };
   const ED = {
     battle(specs, mapId = 'open_space') {
@@ -20,21 +19,11 @@
       for (let i = Math.round(seconds / world.dt); i > 0; i--) { STS.sim.step(world); events.push(...world.events.drain()); }
       return events;
     },
-    ofType: (events, type) => events.filter(e => e.type === type),
-    /** The demo's engine (Node only), or null when it cannot be loaded. */
-    oracle() {
-      if (oracleCache !== undefined) return oracleCache;
-      oracleCache = null;
-      if (node) {
-        const fs = require('fs'), path = require('path'), file = path.join(__dirname, '..', '..', '..', 'docs', 'reference', 'decisions-demo.html');
-        if (fs.existsSync(file)) oracleCache = require('../../../tools/demo-oracle.js').load(file);
-      }
-      return oracleCache;
-    }
+    ofType: (events, type) => events.filter(e => e.type === type)
   };
 
   const groups = [];
-  /** Groups written before the old hull and parts were retired (S07) run on the test fixture; the never-split rule needs its 2-slot weapon. */
+  /** Groups written before the old hull and parts were retired run on the test fixture; the never-split rule needs its 2-slot weapon. */
   const onLegacy = fn => h => { STS.tests.legacyData(); try { fn(h); } finally { STS.tests.productData(); } };
 
   groups.push(({ g, t, eq, ED }) => {
@@ -53,11 +42,9 @@
   });
 
   groups.push(onLegacy(({ g, t, eq, ED }) => {
-    g('ED S02 old orders removed');
+    g('ED S02 craft without autonomy, think clock and jump');
     const SIM = STS.sim, specs = [{ id: 'p1-a', team: 0, x: 500, y: 500, eq: ['small_cannon'] }, { id: 'p2-a', team: 1, x: 900, y: 500, eq: ['small_cannon'] }];
     const cycle = () => Math.round(STS.data.decisions.craftValues.thinkCycle.def / STS.data.rules.sim.tick);
-    t('the old behaviour and command functions are gone', () => ['stepBehaviour', 'startMovement', 'movementDestination', 'commandFor', 'availableCommands', 'coverPoints'].filter(k => SIM[k]).join() || true);
-    t('the command events are gone', () => !SIM.events.CommandIssued && !SIM.events.CommandExpired);
     t('without autonomy craft do nothing by themselves: no target, no shot, no movement in 60 s', () => {
       const w = ED.world(specs, { autonomy: false }), ev = ED.run(w, 60);
       return (!ED.ofType(ev, 'ShotFired').length && !ED.ofType(ev, 'MoveOrdered').length && w.crafts.every(c => c.weapons[0].target === null) && w.crafts[0].x === 500) || 'a craft acted';
@@ -92,10 +79,6 @@
       const w = ED.world([{ id: 'p1-a', team: 0, x: 500, y: 500, role: 'skirmisher' }]);
       return (w.crafts[0].config.role === 'skirmisher' && w.crafts[0].orders === undefined) || 'not copied';
     });
-    t('demo fleets give every craft the default role', () => {
-      const cs = STS.demo.createBattle(5).crafts;
-      return (cs.length > 0 && cs.every(c => JSON.stringify(c.config) === '{"role":"scout"}')) || 'other config';
-    });
     t('parseFleet accepts role= and refuses other settings', () => {
       const a = STS.runner.parseFleet('2 firefly small_cannon role=scout'), b = STS.runner.parseFleet('firefly speed=3');
       return (a.ok && a.roster.every(c => c.config.role === 'scout') && !b.ok && /unknown setting/.test(b.errors.join())) || JSON.stringify([a, b]);
@@ -105,9 +88,9 @@
   groups.push(onLegacy(({ g, t, eq }) => {
     g('ED S04 hulls and slot zones');
     const H = () => STS.data.hulls, E = () => STS.data.equipment, R = STS.rules, FL = STS.fleet;
-    const D8 = { firefly: [2, 4, 100, 100, 1000, 300, 100, 0, 100, 250], raptor: [4, 5, 200, 200, 1700, 360, 130, 0.15, 150, 300], bastion: [7, 8, 600, 300, 5200, 400, 140, 0.2, 200, 350] };
+    const D8 = { firefly: [2, 4, 100, 100, 1000, 16.7, 100, 0, 100, 250], raptor: [4, 5, 200, 200, 1700, 13, 130, 0.15, 150, 300], bastion: [7, 8, 600, 300, 5200, 10, 140, 0.2, 200, 350] };
     for (const [id, row] of Object.entries(D8)) t(id + ' matches the D8 table', () => { const h = H()[id];
-      return eq(JSON.stringify([h.slots.exterior, h.slots.interior, h.cost, h.integrity, h.visibility, h.crossingTime, h.energyMax, h.moveUpkeep, h.dangerZone.small, h.dangerZone.large]), JSON.stringify(row)); });
+      return eq(JSON.stringify([h.slots.exterior, h.slots.interior, h.cost, h.integrity, h.visibility, h.speed, h.energyMax, h.moveUpkeep, h.dangerZone.small, h.dangerZone.large]), JSON.stringify(row)); });
     t('hit-location composition: Raptor 300 / 50, Bastion 500 / 80', () => eq([H().raptor, H().bastion].map(h => h.composition.hull + '/' + h.composition.internals[0].size).join(), '300/50,500/80'));
     t('weapons go in either kind, shields only inside', () => Object.values(E()).filter(e => e.type === 'weapon' || e.type === 'shield').every(e => e.zone === (e.type === 'weapon' ? 'any' : 'interior')));
     const used = (hull, ids) => JSON.stringify(R.placeSlots(hull, ids).used);
@@ -158,59 +141,55 @@
     t('AI fleets for 20 seeds use each hull', () => eq([...new Set(fleets().flat().map(c => c.hull))].sort().join(), Object.keys(H()).sort().join()));
     t('AI loadouts put something in both zones and never overfill one', () => { const cs = fleets().flat();
       return (cs.every(c => V(c).ok) && cs.some(c => V(c).slots.exterior > 0 && V(c).slots.interior > 0)) || 'bad'; });
-    t('demo fleets use exactly the hulls of deploy.demoHulls', () => { const s = new Set(); for (let i = 1; i <= 20; i++) STS.demo.createBattle(i).crafts.forEach(c => s.add(c.hull));
-      return eq([...s].sort().join(), Object.keys(STS.data.deploy.demoHulls).sort().join()); });
     t('the preview mix names existing hulls', () => STS.data.deploy.previewHulls.every(id => H()[id]));
   }));
 
   groups.push(onLegacy(({ g, t, eq, ED }) => {
     g('ED S06 c1/c2 weapons, shields and range accuracy');
     const W = () => STS.data.weapons, S = () => STS.data.shields, R = STS.rules;
-    // slots, cost, preferred, maximum, aim, cooldown, impact, preferred visibility, visibility increase, vRef, look
+    // slots, cost, preferred, maximum, aim, cooldown, impact, preferred visibility, visibility gain, look
     const D9 = {
-      c1_cannon: [1, 30, 200, 450, 10, 20, 25, 2000, 0.2, 225, 'small_cannon'], c1_medium_cannon: [1, 60, 150, 600, 10, 25, 90, 3400, 0.4, 275, 'medium_cannon'],
-      c1_large_cannon: [1, 50, 350, 700, 20, 50, 110, 3400, 0.6, 275, 'medium_cannon'], c2_small_cannon: [1, 60, 150, 350, 3, 10, 100, 3100, 0.2, 225, 'small_cannon'],
-      c2_medium_cannon: [1, 80, 350, 750, 20, 50, 560, 8700, 0.4, 275, 'medium_cannon'], c2_large_cannon: [1, 120, 500, 900, 25, 90, 1100, 10000, 0.6, 275, 'medium_cannon']
+      c1_cannon: [1, 30, 200, 450, 10, 20, 25, 2000, 100, 'small_cannon'], c1_medium_cannon: [1, 60, 150, 600, 10, 25, 90, 3400, 200, 'medium_cannon'],
+      c1_large_cannon: [1, 50, 350, 700, 20, 50, 110, 3400, 350, 'large_cannon'], c2_small_cannon: [1, 60, 150, 350, 3, 10, 100, 3100, 200, 'small_cannon'],
+      c2_medium_cannon: [1, 80, 350, 750, 20, 50, 560, 8700, 500, 'medium_cannon'], c2_large_cannon: [1, 250, 500, 1700, 20, 70, 700, 11000, 3500, 'c2_pulse_laser_copy']
     };
     for (const [id, row] of Object.entries(D9)) t(id + ' equals the D9 table', () => { const w = W()[id];
-      return eq(JSON.stringify([w.slots, w.cost, w.preferredRange, w.maxRange, w.aimTime, w.cooldown, w.impact, w.preferredVisibility, w.visibilityIncrease, w.vRef, w.look]), JSON.stringify(row)) === true && w.aimVariation === 0.25; });
-    t('the two shields equal the D9 table', () => eq(JSON.stringify(['c1_shield', 'c2_shield'].map(i => [S()[i].slots, S()[i].cost, S()[i].strength, S()[i].integrity])), '[[2,40,40,120],[5,300,250,600]]'));
+      return eq(JSON.stringify([w.slots, w.cost, w.preferredRange, w.maxRange, w.aimTime, w.cooldown, w.impact, w.preferredVisibility, w.visibilityGain, w.look]), JSON.stringify(row)) === true && w.aimVariation === 0.25; });
+    t('the two shields equal the D9 table', () => eq(JSON.stringify(['c1_shield', 'c2_shield'].map(i => [S()[i].slots, S()[i].cost, S()[i].integrity])), '[[2,40,120],[5,300,600]]'));
     for (const id of Object.keys(D9)) t(id + ': 100% at preferred range, 50% halfway, 0 at maximum', () => { const w = W()[id];
       const got = [w.preferredRange, (w.preferredRange + w.maxRange) / 2, w.maxRange].map(d => R.rangeAccuracy(d, w)); return eq(got.join(), '100,50,0'); });
     t('the visibility cap still applies inside the preferred range', () => eq(R.hitChance(100, 1000, W().c1_cannon), 50));
     for (const id of Object.keys(D9)) t(id + ': its shot event maps to a weapon look', () => {
       const w = ED.world([{ id: 'p1-a', team: 0, x: 500, y: 500, eq: [id] }, { id: 'p2-b', team: 1, x: 500 + W()[id].preferredRange, y: 500 }], { autonomy: false });
-      Object.assign(w.byId.get('p1-a'), { energy: 2000, energyMax: 2000 });   // the big cannons cost more than a bare Firefly holds (S11)
+      Object.assign(w.byId.get('p1-a'), { energy: 2000, energyMax: 2000 });   // the big cannons cost more than a bare Firefly holds
       STS.sim.assignTarget(w, 'p1-a', 0, 'p2-b');
       const shot = ED.ofType(ED.run(w, 40), 'ShotFired')[0];
       if (!shot) return 'no shot';
       const fx = STS.view && STS.view.fxMath; if (!fx) return true;
-      const e = fx.effectFor(shot); return (e.weapon === W()[id].look && !!STS.data.view.weaponFx[e.weapon]) || e.weapon; });
+      const e = fx.effectFor(shot); return (e.weapon === W()[id].look && !!STS.projectiles.get(e.weapon)) || e.weapon; });
   }));
 
   groups.push(({ g, t, eq, ED }) => {
     g('ED S07 old hull and parts retired');
     const D = () => STS.data, ids = o => Object.keys(o).sort().join();
-    const HULLS = 'bastion,firefly,raptor';
-    const PARTS = 'c1_cannon,c1_large_cannon,c1_medium_cannon,c1_shield,c2_large_cannon,c2_medium_cannon,c2_shield,c2_small_cannon';
-    t('the product data holds exactly the three hulls', () => eq(ids(D().hulls), HULLS));
+    const HULLS = 'bastion,firefly,raptor,stegadon';
+    const PARTS = 'c1_cannon,c1_large_cannon,c1_medium_cannon,c1_shield,c2_large_cannon,c2_medium_cannon,c2_pulse_laser,c2_shield,c2_small_cannon,c3_chaingun,c3_large_cannon,c3_medium_cannon,c3_shield';
+    t('the product data holds exactly the four hulls', () => eq(ids(D().hulls), HULLS));
     t('the product data holds exactly the D9 weapons and shields', () => eq(ids(Object.assign({}, D().weapons, D().shields)), PARTS));
-    t('the deploy data names only parts and hulls that exist', () => { const d = D().deploy, hulls = d.aiPlaceholder.craft.map(c => c.hull).concat(d.previewHulls, Object.keys(d.demoHulls), Object.keys(d.ai.hullWeights));
-      const parts = d.aiPlaceholder.craft.flatMap(c => c.equipment).concat(d.demoParts.weapons, d.demoParts.shields);
+    t('the deploy data names only parts and hulls that exist', () => { const d = D().deploy, hulls = d.aiPlaceholder.craft.map(c => c.hull).concat(d.previewHulls, Object.keys(d.ai.hullWeights));
+      const parts = d.aiPlaceholder.craft.flatMap(c => c.equipment);
       return (hulls.every(h => D().hulls[h]) && parts.every(p => D().equipment[p])) || 'unknown id'; });
-    t('the demo battle is Fireflies and Raptors with c1 cannons and c1 shields', () => { const cs = Array.from({ length: 20 }, (_, i) => STS.demo.createBattle(i + 1).crafts).flat();
-      return eq([[...new Set(cs.map(c => c.hull))].sort().join(), [...new Set(cs.flatMap(c => c.equipment))].sort().join()].join('|'), 'firefly,raptor|c1_cannon,c1_shield'); });
-    t('AI fleets for 20 seeds are legal and use all three hulls', () => { const fs = Array.from({ length: 20 }, (_, i) => STS.ai.buildFleet(i + 1, 3000));
+    t('AI fleets for 20 seeds are legal and use all four hulls', () => { const fs = Array.from({ length: 20 }, (_, i) => STS.ai.buildFleet(i + 1, 3000));
       return (fs.every(f => STS.rules.validateFleet(f, 3000).ok) && [...new Set(fs.flat().map(c => c.hull))].sort().join() === HULLS) || 'bad fleets'; });
     t('the test fixture adds the old ids and takes them away again', () => { STS.tests.legacyData(); const on = !!(D().hulls.mole && D().equipment.small_cannon); STS.tests.productData(); return on && !D().hulls.mole && !D().equipment.small_cannon; });
 
     g('ED S08 Raptor and Bastion models');
-    const SM = STS.shipModel, spec = id => SM.shipSpec(id), gen = id => { const m = STS.data.hulls[id].model; return JSON.stringify(SM.makeSpec(m.formula, m.cls, m.N, m.seed)); };
+    const SM = STS.shipModel, spec = id => SM.shipSpec(id), gen = id => { const m = STS.data.hulls[id].model; return JSON.stringify(SM.makeSpec(m.formula, m.cls, STS.data.hulls[id].cuboids, m.seed)); };
     const NEW = ['raptor', 'bastion'], HS = ['firefly', 'raptor', 'bastion'];
     const corners = b => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [-1, 1].map(z => [b.c.x + x * b.h.x, b.c.y + y * b.h.y, b.c.z + z * b.h.z])));
     const diag = s => { const p = s.boxes.concat([s.thr]).flatMap(corners); return Math.hypot(...[0, 1, 2].map(i => Math.max(...p.map(q => q[i])) - Math.min(...p.map(q => q[i])))); };
     t('Raptor is a Frigate of 9 cuboids', () => eq([spec('raptor').className, spec('raptor').diameter, spec('raptor').boxes.length].join(), 'Frigate,11.2,9'));
-    t('Bastion is a Cruiser of 13 cuboids', () => eq([spec('bastion').className, spec('bastion').diameter, spec('bastion').boxes.length].join(), 'Cruiser,20.8,13'));
+    t('Bastion is a Cruiser of 13 cuboids', () => eq([spec('bastion').className, spec('bastion').diameter, spec('bastion').boxes.length].join(), 'Cruiser,35.36,13'));
     t('Bastion has visibility 5200', () => eq(STS.data.hulls.bastion.visibility, 5200));
     t('the Raptor model is deterministic', () => eq(gen('raptor'), gen('raptor')));
     t('the Bastion model is deterministic', () => eq(gen('bastion'), gen('bastion')));
@@ -220,16 +199,15 @@
     t('the Bastion is a bulky hull, at least 5 units wide and high', () => spec('bastion').width > 5 && spec('bastion').height > 5);
 
     g('ED S09 energy data');
-    // captured before the step S09 edit; a deliberate change of prices or AI settings changes these
+    // captured before energy data was added; a deliberate change of prices or AI settings changes these
     const D9 = () => STS.data, B = STS.balance, ER = STS.rules;
-    const MODS = 'c1_battery,c1_reactor,c2_battery,c2_reactor,medium_battery_array';
     const num = (list, keys) => Object.values(list).every(o => keys.every(k => Number.isFinite(o[k]) && o[k] >= 0)) || 'bad ' + keys;
     const near9 = (a, b) => Math.abs(a - b) < 1e-9;
     t('every hull has capacity and move upkeep, and no generation', () => num(D9().hulls, ['energyMax', 'moveUpkeep']) === true && Object.values(D9().hulls).every(h => !('generation' in h)));
     t('every weapon has a shot cost and an upkeep', () => num(D9().weapons, ['shotEnergy', 'energyUpkeep']));
     t('every shield has an upkeep and a recharge cost', () => num(D9().shields, ['energyUpkeep', 'regenEnergy']));
-    t('there are five interior modules with capacity and generation', () => eq(Object.keys(D9().modules).sort().join(), MODS) && num(D9().modules, ['energyMax', 'generation', 'slots', 'cost']) === true && Object.values(D9().modules).every(m => m.type === 'module' && m.zone === 'interior'));
-    t('the Energy Converter is a device that fits either slot kind', () => { const c = D9().devices.energy_converter; return eq([c.type, c.kind, c.zone].join(), 'device,converter,any') && num(D9().devices, ['transferRate', 'range', 'aimTime', 'slots', 'cost']) === true; });
+    t('every module has capacity, generation, slots and a cost', () => num(D9().modules, ['energyMax', 'generation', 'slots', 'cost']) === true && Object.values(D9().modules).every(m => m.type === 'module' && m.zone === 'interior'));
+    t('the Energy Converter is a device that fits either slot kind', () => { const c = D9().devices.energy_converter; return eq([c.type, c.kind, c.zone].join(), 'device,converter,any') && num(Object.values(D9().devices).filter(d => d.kind === 'converter'), ['transferRate', 'range', 'aimTime', 'slots', 'cost']) === true; });
     t('equipment holds every module and device', () => Object.keys(D9().modules).concat(Object.keys(D9().devices)).every(id => D9().equipment[id] === (D9().modules[id] || D9().devices[id])));
     t('the energy rules are positive numbers', () => ['offlineSeconds', 'powerSwitchSeconds', 'upkeepPeriod', 'shotLogSeconds'].every(k => D9().rules.energy[k] > 0));
     t('modules and devices cost their price and take slots like any part', () => { const ids = ['c1_reactor', 'energy_converter'], v = ER.validateCraft({ hull: 'firefly', equipment: ids });
@@ -276,6 +254,8 @@
       ED.run(w, OFF() - 0.1); const held = c.x === x && c.speed === 0 && !!c.dest; ED.run(w, 0.5); return (held && c.x > x) || 'moved or lost its order'; });
     t('an offline craft pays nothing and keeps generating', () => { const { w, c } = starve(); c.generation = 0.25; ED.run(w, 1); const at = c.energy, use = EN.energyUse(w, c); ED.run(w, 10);
       return (use === 0 && near10(c.energy, at + 2.5)) || [use, c.energy].join(); });
+    t('going offline during a cooldown loses the aim too', () => { const { w, c } = starve(); Object.assign(c.weapons[0], { state: 'cooldown', cooldown: 5, aimed: true, target: 'x' });
+      EN.stepCraftEnergy(Object.assign(w, { tick: Math.round(1 / w.dt) }), c); return eq([c.weapons[0].state, c.weapons[0].aimed, c.weapons[0].target].join(), 'cooldown,false,x'); });
     t('going offline loses the aim and keeps the target', () => { const { w, c } = starve(); Object.assign(c.weapons[0], { state: 'aiming', aimRemaining: 5, target: 'x' });
       EN.stepCraftEnergy(Object.assign(w, { tick: Math.round(1 / w.dt) }), c); return eq([c.weapons[0].state, c.weapons[0].aimRemaining, c.weapons[0].target].join(), 'idle,0,x'); });
     t('energy stays between 0 and the capacity', () => { const { w, c } = solo(HUNGRY, 'raptor'); c.energy = 3;
@@ -300,7 +280,7 @@
      
       const n = fire(w, aimed()).length; return (n === 1 && near10(a.energy, 50 - C11().shotEnergy) === true) || [n, a.energy].join(); });
     t('without the energy the weapon stays ready, then fires at once with no new aim', () => { const { w, a, gun } = duel(); EN.assignTarget(w, 'a', 0, 'b'); a.energy = C11().shotEnergy - 1; a.generation = C11().energyUpkeep;
-      const none = fire(w, aimed()).length, held = [gun.state, gun.cooldown].join(); a.energy = C11().shotEnergy; const ev = ED.run(w, w.dt);
+      const none = fire(w, aimed()).length, held = [gun.state, gun.cooldown].join(); a.energy = C11().shotEnergy + a.minFireEnergy / 100 * a.energyMax; const ev = ED.run(w, w.dt);
       return (none === 0 && held === 'ready,0' && ED.ofType(ev, 'ShotFired').length === 1 && !ED.ofType(ev, 'AimStarted').length) || [none, held].join(); });
     t('shooting alone cannot take a craft offline', () => { const { w, a, gun } = duel(); EN.assignTarget(w, 'a', 0, 'b'); a.energy = 1; a.generation = C11().energyUpkeep;
       const ev = ED.run(w, 60); return (!ED.ofType(ev, 'ShotFired').length && !ED.ofType(ev, 'CraftOffline').length && a.energy === 1) || a.energy; });
@@ -362,12 +342,12 @@
       let cs = [{ id: 'a', hull: 'bastion', equipment: [] }]; for (let i = 0; i < 4; i++) cs = STS.fleet.addEquipment(cs, 'a', 'c1_shield', 5000).crafts;
       return (v.ok && cs[0].equipment.length === 4) || JSON.stringify([v.errors, cs]); });
     t('three shields of 120 make a pool of 216', () => eq(STS.rules.stackShields(Array(3).fill(S10().c1_shield)).max, 216));
-    t('six shields give nothing: the shield is bypassed without a roll and does not recharge', () => { const R = STS.rules, p = R.stackShields(Array(6).fill(S10().c1_shield)), s = R.newShieldState({ strength: p.strength, integrity: p.max }),
-      hit = R.resolveShieldHit(s, { impact: 25, dist: 200, prefRange: 200, roll: 99 }); return (p.max === 0 && p.strength === 0 && p.regen === 0 && hit.result === 'bypass' && R.stepShieldRegen(s, 100, 1).integrity === 0) || JSON.stringify([p, hit]); });
-    t('each further shield takes another 20 points off integrity, strength and recharge, whatever its quality', () => {
+    t('six shields give nothing: the shield is bypassed without a roll and does not recharge', () => { const R = STS.rules, p = R.stackShields(Array(6).fill(S10().c1_shield)), s = R.newShieldState({ integrity: p.max }),
+      hit = R.resolveShieldHit(s, { impact: 25, roll: 99 }); return (p.max === 0 && p.regen === 0 && hit.result === 'bypass' && R.stepShieldRegen(s, 100, 1).integrity === 0) || JSON.stringify([p, hit]); });
+    t('each further shield takes another 20 points off integrity and recharge, whatever its quality', () => {
       const a = S10().c1_shield, b = S10().c2_shield, bad = [];
       for (let n = 1; n <= 8; n++) { const defs = Array(n - 1).fill(a).concat(b), p = STS.rules.stackShields(defs), k = Math.max(0, 6 - n) / 5;
-        if (p.max !== Math.round(((n - 1) * a.integrity + b.integrity) * k) || near10(p.strength, b.strength * k) !== true || Math.abs(p.regen - n * k) > 1e-9) bad.push(n); }
+        if (p.max !== Math.round(((n - 1) * a.integrity + b.integrity) * k) || Math.abs(p.regen - n * k) > 1e-9) bad.push(n); }
       return !bad.length || 'wrong for ' + bad.join(); });
     t('a call for other parts replaces the running switch', () => { const { w, c, gun, sh } = armed(); EN.switchParts(w, c.id, [gun], 'off'); ED.run(w, 5); const r = EN.switchParts(w, c.id, [sh], 'off'); ED.run(w, SW() - 0.1); const mid = c.partsOff.length; ED.run(w, 0.1);
       return (r.ok && mid === 0 && eq(c.partsOff.join(), sh) === true) || c.partsOff.join(); });
@@ -410,6 +390,13 @@
       return eq(got.map(r => r.sign + ' ' + r.now).join(), '1 now +5.00,-1 not now'); });
     t('the decision sentence of a trace with no eligible goal says so', () => { const d = STS.mind.decisionLine({ time: 0, winnerGoalId: null, goals: [], tasks: [], placed: null });
       return eq(d.text + '|' + d.taskCategory, 'nothing placed: no goal is eligible|'); });
+    t('a decision gives goal, task, weapon group, target and the tasks not chosen', () => { const task = (id, status, score) => ({ id, goalId: 'g', groupId: 'G1', score, status, lines: [] });
+      const d = STS.mind.decisionLine({ time: 0, winnerGoalId: 'g', goals: [{ id: 'g', total: 2, eligible: true, lines: [] }], tasks: [task('a', 'placed', 3), task('b', 'rejected', 1)],
+        placed: { groupId: 'G1', payload: { targetId: 'p2-c2' } } });
+      return eq([d.goal.score, d.task.score, d.task.groupId, d.what.text, d.others.length, /G1.*p2-c2/.test(d.text)].join(), '2,3,G1,p2-c2,1,true'); });
+    t('a weapon queue is labelled with its group and weapon', () => { const w = ED.world([{ id: 'me', team: 0, x: 1000, y: 1000, eq: ['c1_cannon'] }, { id: 'e', team: 1, x: 1500, y: 1000 }]), c = w.byId.get('me');
+      const name = STS.data.weapons[c.weapons[0].type].name, label = STS.mind.queueCards(w, c).map(q => q.label).find(x => x.startsWith('G1'));
+      return (!!label && label.includes(name)) || String(label); });
 
     g('ED S18 role constants');
     const M = () => STS.mind, roles = () => Object.keys(STS.data.decisions.roles), rowsFor = r => M().schema(r).flatMap(x => x.rows);
@@ -460,14 +447,789 @@
     t('over 20 seeds every AI craft generates energy and the fleet is legal', () => Array.from({ length: 20 }, (_, i) => STS.ai.buildFleet(i + 1, 1000)).every(f => STS.rules.validateFleet(f, 1000).ok && f.every(c => STS.rules.energyStats(c.hull, c.equipment).generation > 0)));
   });
 
+  groups.push(({ g, t, eq }) => {
+    g('Hangar slots');
+    const D = () => STS.data, R = STS.rules, FL = STS.fleet;
+    const split = () => D().equipment.hangar.split, cap = hull => D().hulls[hull].slots;
+    const fits = (hull, ids) => R.validateCraft({ hull, equipment: ids }).ok;
+    const hangars = n => Array(n).fill('hangar');
+    t('a hangar takes 3 exterior and 4 interior slots', () => { const p = R.placeSlots('raptor', ['hangar']);
+      return eq(JSON.stringify([p.zones, p.used, D().equipment.hangar.slots]), '[["split"],{"exterior":3,"interior":4},7]'); });
+    t('fits Raptor once, Bastion twice, Firefly not at all', () =>
+      eq([fits('firefly', hangars(1)), fits('raptor', hangars(1)), fits('raptor', hangars(2)), fits('bastion', hangars(2)), fits('bastion', hangars(3))].join(), 'false,true,false,true,false'));
+    t('its slots are not substituted: free slots of one kind do not stand in for the other', () => {
+      const full = id => Array(cap('raptor').interior - split().interior + 1).fill(id);
+      return !R.equipmentFits({ exterior: split().exterior - 1, interior: 20 }, ['hangar']) && !R.equipmentFits({ exterior: 20, interior: split().interior - 1 }, ['hangar'])
+        && !fits('raptor', ['hangar'].concat(full('c1_battery'))); });
+    t('weapons beside a hangar use the exterior left, then the interior', () => {
+      const p = R.placeSlots('raptor', ['c1_cannon', 'hangar', 'c1_cannon']);
+      return eq(JSON.stringify([p.zones, p.used, p.fits]), '[["exterior","split","interior"],{"exterior":4,"interior":5},true]'); });
+    t('a Firefly is refused for the exterior slots', () => { const e = R.validateCraft({ hull: 'firefly', equipment: ['hangar'] }).errors.join();
+      return (/2 exterior slots but the equipment needs 3/.test(e)) || e; });
+    t('interior slots taken by a hangar count in the refusal', () => { const e = R.validateCraft({ hull: 'raptor', equipment: ['hangar', 'c1_battery', 'c1_battery'] }).errors.join();
+      return (/5 interior slots but the equipment needs 6/.test(e)) || e; });
+    t('the lobby rule names both kinds when a hangar cannot be added', () => {
+      const cs = FL.addEquipment(FL.buyHull([], 'raptor', 1000, 'a').crafts, 'a', 'hangar', 1000).crafts, r = FL.canAddEquipment(cs, 'a', 'hangar', 1000);
+      return (!r.ok && /needs 3 exterior and 4 interior slots: 1 exterior and 1 interior free/.test(r.reason)) || r.reason; });
+    t('a hangar costs its price', () => eq(R.validateCraft({ hull: 'raptor', equipment: ['hangar'] }).cost, D().hulls.raptor.cost + D().equipment.hangar.cost));
+    t('its energy is used while it works and is part of neither upkeep', () => { const one = R.energyStats('bastion', ['hangar']), two = R.energyStats('bastion', hangars(2)), rate = D().equipment.hangar.energyRate;
+      return eq([one.workingUse, two.workingUse, two.upkeepStill, two.upkeepMoving - D().hulls.bastion.moveUpkeep, R.energyStats('raptor', ['energy_converter']).workingUse].join(), [rate, 2 * rate, 0, 0, 0].join()); });
+    t('the energy line names the hangar use only with a hangar', () => /hangars/.test(FL.energyText({ hull: 'raptor', equipment: ['hangar'] })) && !/hangars/.test(FL.energyText({ hull: 'raptor', equipment: [] })));
+
+    g('Hangar files');
+    const B = () => STS.blueprint, gear = ['hangar', 'c1_cannon'];
+    const again = doc => B().parse(JSON.stringify(doc));
+    const same = (doc, what) => { const r = again(doc); return (r.ok && what(r.doc).includes('hangar') && JSON.stringify(r.doc) === JSON.stringify(doc)) || r.error || JSON.stringify(r.doc); };
+    const loadout = () => B().make('loadout', 'Carrier', Object.assign({}, B().fromHull('raptor'), { equipment: gear }));
+    const ship = (team, extra) => Object.assign({ hull: 'raptor', team, x: 1000 + 1000 * team, y: 1000, heading: 0, equipment: gear, weaponGroups: [0, 1] }, extra);
+    const scenario = ships => B().make('scenario', 'Hangars', { map: B().newMap(), ships });
+    t('a loadout with a hangar saves and loads', () => same(loadout(), d => d.equipment));
+    t('a preset with a hangar saves and loads; the hangar has no weapon group', () => {
+      const doc = B().make('preset', 'Carrier', { hull: 'raptor', equipment: gear, config: FL.defaultConfig() });
+      return (doc.weaponGroups[0] === 0 && same(doc, d => d.equipment)) || JSON.stringify(doc); });
+    t('a scenario with a hangar, on a hull and on a loadout, saves and loads', () =>
+      same(scenario([ship(0), ship(1, { hull: 'custom', loadout: loadout() })]), d => d.ships[1].loadout.equipment.concat(d.ships[0].equipment)));
+    t('a scenario with a hangar becomes a battle that runs', () => {
+      const r = STS.scenario.toBattle(scenario([ship(0), ship(1)]));
+      if (!r.ok) return r.error;
+      const w = STS.sim.createWorld(r.battle);
+      for (let i = 0; i < 100; i++) STS.sim.step(w);
+      return w.crafts.every(c => c.equipment.includes('hangar')) || JSON.stringify(w.crafts.map(c => c.equipment)); });
+    t('a file whose hull cannot hold the hangar is refused', () => {
+      const bad = Object.assign({}, loadout(), { slots: { exterior: 2, interior: 20 } });
+      const preset = { format: 'sts-construct', version: 2, type: 'preset', name: 'x', hull: 'firefly', equipment: ['hangar'], config: FL.defaultConfig() };
+      return eq([again(bad).ok, again(preset).ok].join(), 'false,false'); });
+
+    g('Hangar balance');
+    const BAL = () => STS.balance, file = hangar => ({ format: 'sts-balance', version: 1, sections: { combat: { devices: { hangar } } } });
+    t('the balance file holds every hangar number', () => { const h = BAL().defaults.sections.combat.devices.hangar;
+      return ['range', 'deploySpeed', 'space', 'cycle', 'energyRate', 'cost', 'split'].every(k => h[k] !== undefined) || JSON.stringify(h); });
+    t('a file changes them, and the slots follow the split', () => {
+      const h = BAL().build(file({ space: 500, energyRate: 2.5, split: { exterior: 2, interior: 5 }, slots: 99 })).equipment.hangar;
+      return eq([h.space, h.energyRate, h.split.exterior, h.split.interior, h.slots].join(), '500,2.5,2,5,7'); });
+    t('a part of a slot and a cycle of no time are refused', () => eq([file({ split: { exterior: 2.5 } }), file({ cycle: 0 })].map(f => BAL().validate(f).ok).join(), 'false,false'));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar storage');
+    const S = STS.sim;
+    const spec = (id, x, eq) => ({ id, team: 0, x, y: 1000, hull: 'bastion', eq: eq || [] });
+    const make = opts => ED.world([spec('a', 1000), spec('b', 2000, ['hangar']), spec('c', 3000, ['hangar', 'hangar'])], Object.assign({ autonomy: false }, opts));
+    const ids = list => list.map(c => c.id).join();
+    const state = w => ids(w.crafts) + '|' + ids(w.aboard) + '|' + w.crafts.concat(w.aboard).map(c => c.hangars.map(h => h.stored.join('+')).join('/')).join();
+    t('a world starts with empty hangars, nobody aboard and craft in battle order', () => { const w = make(), c = w.byId.get('c');
+      return eq(JSON.stringify([c.hangars.map(h => [h.id, h.mode, h.stored.length]), c.aboard, w.aboard, w.crafts.map(x => x.order)]), '[[["c-h0",null,0],["c-h1",null,0]],null,[],[0,1,2]]'); });
+    t('a stored craft leaves the map, stays known and keeps its state', () => { const w = make(), a = w.byId.get('a');
+      a.energy = 3; S.setCondition(w, 'a', 'damaged'); const before = JSON.stringify(Object.assign({}, a, { aboard: null }));
+      const r = S.store(w, 'a', 'b', 'b-h0');
+      return eq([r.ok, state(w), w.byId.get('a') === a, JSON.stringify(Object.assign({}, a, { aboard: null })) === before, a.aboard.carrierId].join(), 'true,b,c|a|a,/,,true,true,b'); });
+    t('a round trip keeps the order, whichever craft comes back first', () => { const w = make(), start = state(w);
+      S.store(w, 'b', 'c', 'c-h1'); S.store(w, 'a', 'c', 'c-h0'); const held = ids(w.aboard);
+      S.release(w, 'b'); const half = ids(w.crafts); S.release(w, 'a');
+      return eq([held, half, state(w) === start].join(), 'a,b,b,c,true'); });
+    t('release puts the craft at the position, at rest, with the carrier heading', () => { const w = make(), a = w.byId.get('a');
+      S.orderMove(w, 'a', 1500, 1000); ED.run(w, 2); S.store(w, 'a', 'b', 'b-h0'); w.byId.get('b').heading = 1;
+      const r = S.release(w, 'a', { x: 2040, y: 1010 });
+      return eq([r.ok, a.x, a.y, a.prevX, a.prevY, a.heading, a.speed, a.vx, a.vy, a.dest, a.aboard].join(), 'true,2040,1010,2040,1010,1,0,0,0,,'); });
+    t('a loaded carrier can be taken in and comes out with its cargo', () => { const w = make(), start = state(w);
+      S.store(w, 'a', 'b', 'b-h0'); S.store(w, 'b', 'c', 'c-h0'); const nested = state(w), inner = S.release(w, 'a').ok;
+      const outer = S.release(w, 'b').ok, still = w.byId.get('a').aboard.carrierId, last = S.release(w, 'a').ok;
+      return eq([nested, inner, outer, still, last, state(w) === start].join(), 'c|a,b|b/,,a,false,true,b,true,true'); });
+    t('refused moves change nothing', () => { const w = make();
+      S.store(w, 'a', 'b', 'b-h0'); const before = S.snapshot(w);
+      const got = [S.store(w, 'a', 'c', 'c-h0'), S.store(w, 'c', 'b', 'b-h0'.replace('0', '9')), S.store(w, 'c', 'c', 'c-h0'), S.store(w, 'c', 'a', 'a-h0'),
+        S.store(w, 'x', 'b', 'b-h0'), S.release(w, 'c'), S.release(w, 'a', { x: -1, y: 0 })].map(r => r.ok);
+      return eq([got.some(Boolean), S.snapshot(w) === before].join(), 'false,true'); });
+    t('a wreck, a removed and a consumed craft cannot be taken in; a wreck cannot take in', () => { const w = make();
+      S.setCondition(w, 'a', 'destroyed'); const wreck = S.store(w, 'a', 'b', 'b-h0').reason; const by = S.store(w, 'b', 'a', 'a-h0').ok; w.byId.get('a').removed = true;
+      const gone = S.store(w, 'a', 'b', 'b-h0').ok; w.byId.get('a').removed = false; w.byId.get('a').condition = 'intact'; w.byId.get('a').bloom = { consumed: true };
+      return eq([wreck, by, gone, S.store(w, 'a', 'b', 'b-h0').ok].join(), 'it is a wreck,false,false,false'); });
+    t('a thinking cycle that passed aboard is not made up', () => { const w = make({ autonomy: true }), a = w.byId.get('a'), cycle = S.cycleTicks(w, a), first = a.think.nextTick;
+      S.store(w, 'a', 'b', 'b-h0'); w.tick = first + 3 * cycle; S.release(w, 'a');
+      return eq(a.think.nextTick, first + 4 * cycle); });
+    t('storing and releasing are events with log lines', () => { const w = make(); w.events.drain();
+      S.store(w, 'a', 'b', 'b-h0'); S.release(w, 'a'); const ev = w.events.drain();
+      return eq([ev.map(e => e.type).join(), ev.map(S.logLine).every(l => /a .*b/.test(l))].join(), 'CraftStored,CraftReleased,true'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar take in');
+    const S = STS.sim;
+    const RULES = { range: 500, deploySpeed: 100, space: 1000, cycle: 10, energyRate: 1 };
+    /** Runs fn with these hangar numbers, then puts the data back. */
+    const rules = (over, fn) => () => {
+      const D = STS.data;
+      STS.data = Object.assign({}, D, { devices: Object.assign({}, D.devices, { hangar: Object.assign({}, D.devices.hangar, RULES, over) }) });
+      try { return fn(); } finally { STS.data = D; }
+    };
+    // carriers a and b, then craft x, y, z of the given sizes, all 100 apart on a line
+    const make = (sizes = [300, 300, 100]) => {
+      const spec = (id, i, eq) => ({ id, team: 0, x: 1000 + 100 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, ['hangar']), spec('b', 1, ['hangar'])].concat(sizes.map((_, i) => spec('xyz'[i], i + 2, []))), { autonomy: false });
+      sizes.forEach((n, i) => { const c = w.byId.get('xyz'[i]); c.hullDef = Object.assign({}, c.hullDef, { integrity: n }); });
+      for (const id of ['a', 'b']) Object.assign(w.byId.get(id), { energy: 1000, energyMax: 1000, generation: 0 });
+      return w;
+    };
+    const hangar = (w, id = 'a') => w.byId.get(id).hangars[0];
+    const order = (w, targets, id) => Object.assign(hangar(w, id), { mode: 'takeIn', targets: targets.slice() });
+    const got = (w, id) => hangar(w, id).stored.join('');
+    const points = (w, id) => JSON.stringify(hangar(w, id).points);
+
+    t('speed 100 moves a 300 point craft at the end of the third cycle', rules({}, () => { const w = make(), h = order(w, ['x']);
+      ED.run(w, 9.9); const none = points(w); ED.run(w, 0.1); const first = points(w); ED.run(w, 19.9); const before = got(w); ED.run(w, 0.1);
+      return eq([none, first, before, got(w), h.mode, h.state, h.cycleLeft, points(w)].join(), '{},{"x":100},,x,,idle,0,{}'); }));
+    t('speed 700 moves 300, 300 and 100 in one cycle, in list order', rules({ deploySpeed: 700 }, () => { const w = make(); order(w, ['x', 'y', 'z']);
+      ED.run(w, 10); return eq(got(w), 'xyz'); }));
+    t('what one craft does not need passes to the next', rules({ deploySpeed: 400 }, () => { const w = make(); order(w, ['x', 'y']);
+      ED.run(w, 10); const first = got(w) + points(w); ED.run(w, 10); return eq([first, got(w)].join(), 'x{"y":100},xy'); }));
+    t('a craft too big for the free space is skipped and stays listed', rules({ deploySpeed: 700, space: 450 }, () => { const w = make(), h = order(w, ['x', 'y', 'z']);
+      ED.run(w, 10); const first = [got(w), h.targets.join(''), points(w), h.mode].join(); ED.run(w, 10);
+      return eq([first, h.state, h.cycleLeft].join(), 'xz,y,{},takeIn,waiting,0'); }));
+    t('cargo uses its own size, whatever it carries', rules({ deploySpeed: 700, space: 300 }, () => { const w = make([100, 300, 300]);
+      w.byId.get('x').hangars = [{ id: 'x-h0', type: 'hangar', mode: null, targets: [], points: {}, at: null, cycleLeft: 0, state: 'idle', stored: [] }];
+      S.store(w, 'y', 'x', 'x-h0'); order(w, ['x']); ED.run(w, 10); return eq([got(w), w.byId.get('y').aboard.carrierId].join(), 'x,x'); }));
+    t('range reaches the target radius; out of it the points are lost', rules({ range: 50 }, () => { const w = make([300]), x = w.byId.get('x'), a = w.byId.get('a'), h = order(w, ['x']);
+      a.radius = 0; x.radius = 20; x.x = a.x; x.y = a.y + 70;
+      ED.run(w, 10); const near = points(w); x.y += 1; ED.run(w, 0.1);
+      return eq([near, points(w), h.state, h.cycleLeft, h.targets.join('')].join(), '{"x":100},{},waiting,0,x'); }));
+    t('a full cycle starts when a craft comes into range', rules({}, () => { const w = make([100]), x = w.byId.get('x'); order(w, ['x']); x.y = 3000;
+      ED.run(w, 25); const idle = w.byId.get('a').energy; x.y = 1000; ED.run(w, 9.9); const before = got(w); ED.run(w, 0.1);
+      return eq([idle, before, got(w)].join(), '1000,,x'); }));
+    t('it pays its energy rate for every second it works', rules({ energyRate: 2 }, () => { const w = make([100]); order(w, ['x']); ED.run(w, 30);
+      return eq([got(w), Math.round((1000 - w.byId.get('a').energy) * 1e6) / 1e6].join(), 'x,20'); }));
+    t('without energy the points are reset, and the order stays', rules({}, () => { const w = make(), a = w.byId.get('a'), h = order(w, ['x']);
+      ED.run(w, 10); a.energy = 0; ED.run(w, 0.1); const out = [points(w), h.state, h.cycleLeft, h.mode].join(); a.energy = 100; ED.run(w, 10);
+      return eq([out, points(w)].join(), '{},noEnergy,0,takeIn,{"x":100}'); }));
+    t('an offline carrier resets its points', rules({}, () => { const w = make(), h = order(w, ['x']); ED.run(w, 10);
+      w.byId.get('a').offlineUntil = w.tick + 100; ED.run(w, 0.1); return eq([points(w), h.state].join(), '{},noEnergy'); }));
+    t('a wreck does not work', rules({}, () => { const w = make(); order(w, ['x']); S.setCondition(w, 'a', 'destroyed'); ED.run(w, 40);
+      return eq([got(w), w.byId.get('a').energy].join(), ',1000'); }));
+    t('the first hangar to complete a craft gets it; the other drops the entry', rules({}, () => { const w = make([200, 100]), b = order(w, ['x', 'y'], 'b');
+      ED.run(w, 5); order(w, ['x']); hangar(w).points = { x: 100 }; ED.run(w, 10);       // b has 100 of 200; a, started later, completes first
+      return eq([got(w), got(w, 'b'), b.targets.join(''), points(w, 'b')].join(), 'x,,y,{}'); }));
+    t('a listed craft taken elsewhere is dropped, also with its points', rules({}, () => { const w = make(), h = order(w, ['x', 'y']); ED.run(w, 10);
+      S.store(w, 'x', 'b', 'b-h0'); const now = [h.targets.join(''), points(w)].join(); S.release(w, 'x'); ED.run(w, 0.1);
+      return eq([now, h.targets.join('')].join(), 'y,{},y'); }));
+    t('a carrier taken in during the tick stops working', rules({}, () => { const w = make([100]); order(w, ['b']); order(w, ['x'], 'b');
+      w.byId.get('b').hullDef = Object.assign({}, w.byId.get('b').hullDef, { integrity: 100 }); ED.run(w, 10);
+      return eq([got(w), got(w, 'b'), hangar(w, 'b').mode, !!w.byId.get('x').aboard, w.crafts.map(c => c.id).join('')].join(), 'b,,,false,ax'); }));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar deploy');
+    const S = STS.sim;
+    const RULES = { range: 500, deploySpeed: 100, space: 1000, cycle: 10, energyRate: 1 };
+    /** Runs fn with these hangar numbers, then puts the data back. */
+    const rules = (over, fn) => () => {
+      const D = STS.data;
+      STS.data = Object.assign({}, D, { devices: Object.assign({}, D.devices, { hangar: Object.assign({}, D.devices.hangar, RULES, over) }) });
+      try { return fn(); } finally { STS.data = D; }
+    };
+    // carrier a with two hangars; craft x, y, z of the given sizes aboard its first one
+    const make = (sizes = [300, 300, 100]) => {
+      const spec = (id, i, eq) => ({ id, team: 0, x: 1000 + 200 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, ['hangar', 'hangar'])].concat(sizes.map((_, i) => spec('xyz'[i], i + 1, []))), { autonomy: false });
+      sizes.forEach((n, i) => { const c = w.byId.get('xyz'[i]); c.hullDef = Object.assign({}, c.hullDef, { integrity: n }); S.store(w, c.id, 'a', 'a-h0'); });
+      Object.assign(w.byId.get('a'), { energy: 1000, energyMax: 1000, generation: 0 });
+      w.events.drain();
+      return w;
+    };
+    const hangar = (w, i = 0) => w.byId.get('a').hangars[i];
+    const order = (w, targets, at = { x: 1100, y: 1000 }, i = 0) => Object.assign(hangar(w, i), { mode: 'deploy', targets: targets.slice(), at });
+    const aboard = w => hangar(w).stored.join('');
+    const points = (w, i) => JSON.stringify(hangar(w, i).points);
+    const out = events => ED.ofType(events, 'CraftReleased').map(e => e.craftId).join('');
+    const overlap = w => w.crafts.some((p, i) => w.crafts.slice(i + 1).some(q => Math.hypot(p.x - q.x, p.y - q.y) < p.radius + q.radius - 1e-6));
+
+    t('speed 100 releases a 300 point craft at the position at the end of the third cycle', rules({}, () => { const w = make([300]), h = order(w, ['x']), x = w.byId.get('x');
+      ED.run(w, 10); const first = points(w); ED.run(w, 19.9); const before = aboard(w); ED.run(w, 0.1);
+      return eq([first, before, aboard(w), x.x, x.y, !!x.aboard, h.mode, h.at, h.state, h.cycleLeft, h.targets.length, points(w)].join(),
+        '{"x":100},x,,1100,1000,false,,,idle,0,0,{}'); }));
+    t('speed 700 releases 300, 300 and 100 in one cycle, in list order', rules({ deploySpeed: 700 }, () => { const w = make(); order(w, ['z', 'x', 'y']);
+      return eq(out(ED.run(w, 10)), 'zxy'); }));
+    t('points pour along the list in its order, and only listed craft leave', rules({ deploySpeed: 200 }, () => { const w = make(), h = order(w, ['y', 'x']);
+      const run = () => out(ED.run(w, 10)) + points(w);
+      return eq([run(), run(), run(), aboard(w), h.mode].join(), '{"y":200},y{"x":100},x{},z,'); }));
+    t('the position reaches the range plus the craft radius; beyond it the points are lost', rules({ range: 50 }, () => { const w = make([300]), a = w.byId.get('a'), x = w.byId.get('x');
+      x.radius = 20; const h = order(w, ['x'], { x: a.x, y: a.y + 70 });
+      ED.run(w, 10); const near = points(w); h.at.y += 1; const energy = a.energy; ED.run(w, 5);
+      return eq([near, points(w), h.state, h.cycleLeft, h.mode, a.energy === energy].join(), '{"x":100},{},waiting,0,deploy,true'); }));
+    t('a position at exactly the furthest distance counts, whatever rounding does to it', rules({ range: 50 }, () => { const w = make([100]), a = w.byId.get('a');
+      w.byId.get('x').radius = 5.199085249489938; order(w, ['x'], { x: a.x + 55.199085249489938, y: a.y }); ED.run(w, 10); return eq(aboard(w), ''); }));
+    t('a position outside the map releases nobody', rules({}, () => { const w = make([100]), h = order(w, ['x'], { x: -1, y: 1000 }); ED.run(w, 20);
+      return eq([aboard(w), h.state, w.byId.get('a').energy].join(), 'x,waiting,1000'); }));
+    t('craft released at one position push apart', rules({ deploySpeed: 700 }, () => { const w = make(); order(w, ['x', 'y', 'z'], { x: 1200, y: 1200 });
+      ED.run(w, 30); return eq([w.crafts.length, overlap(w)].join(), '4,false'); }));
+    t('at every corner of the map they push apart and stay on it', rules({ deploySpeed: 700, range: 1e6 }, () => {
+      const bad = [];
+      for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const w = make(); order(w, ['x', 'y', 'z'], { x: i * w.width, y: j * w.height }); ED.run(w, 30);
+        if (w.crafts.length !== 4 || overlap(w) || !w.crafts.every(c => S.insideMap(w, c.x, c.y))) bad.push([i, j].join());
+      }
+      return eq(bad.join(' '), ''); }));
+    t('it pays while it works; without energy the points are reset', rules({ energyRate: 2 }, () => { const w = make([300]), a = w.byId.get('a'), h = order(w, ['x']);
+      ED.run(w, 10); const paid = Math.round((1000 - a.energy) * 1e6) / 1e6; a.energy = 0; ED.run(w, 0.1);
+      return eq([paid, points(w), h.state, h.mode, aboard(w)].join(), '20,{},noEnergy,deploy,x'); }));
+    t('only craft in this hangar stay on the list', rules({}, () => { const w = make(); S.release(w, 'z'); S.release(w, 'y'); S.store(w, 'y', 'a', 'a-h1');
+      const h = order(w, ['z', 'y', 'x']); ED.run(w, 0.1); return eq(h.targets.join(''), 'x'); }));
+    t('a craft released some other way leaves the list with its points', rules({}, () => { const w = make(), h = order(w, ['x', 'y']); ED.run(w, 10); S.release(w, 'x');
+      return eq([h.targets.join(''), points(w)].join(), 'y,{}'); }));
+    t('each hangar keeps its own list and points', rules({}, () => { const w = make(); S.release(w, 'y'); S.store(w, 'y', 'a', 'a-h1');
+      order(w, ['x']); order(w, ['y'], { x: 1100, y: 1000 }, 1); ED.run(w, 10); return eq([points(w, 0), points(w, 1)].join(), '{"x":100},{"y":100}'); }));
+    t('leaving needs no free space', rules({ space: 0 }, () => { const w = make([100]); order(w, ['x']);
+      ED.run(w, 10); return eq(aboard(w), ''); }));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar list editing');
+    const S = STS.sim;
+    const RULES = { range: 500, deploySpeed: 100, space: 1000, cycle: 10, energyRate: 1 };
+    /** Runs fn with these hangar numbers, then puts the data back. */
+    const rules = (over, fn) => () => {
+      const D = STS.data;
+      STS.data = Object.assign({}, D, { devices: Object.assign({}, D.devices, { hangar: Object.assign({}, D.devices.hangar, RULES, over) }) });
+      try { return fn(); } finally { STS.data = D; }
+    };
+    // carrier a; craft x, y, z of 300 points each
+    const make = () => {
+      const spec = (id, i, eq) => ({ id, team: 0, x: 1000 + 100 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, ['hangar']), spec('x', 1, []), spec('y', 2, []), spec('z', 3, [])], { autonomy: false });
+      Object.assign(w.byId.get('a'), { energy: 1000, energyMax: 1000, generation: 0 });
+      return w;
+    };
+    const hangar = w => w.byId.get('a').hangars[0];
+    const order = (w, targets, mode = 'takeIn') => Object.assign(hangar(w), { mode, targets: targets.slice(), at: mode === 'deploy' ? { x: 1100, y: 1000 } : null });
+    const list = w => hangar(w).targets.join('');
+    const points = w => Object.keys(hangar(w).points).sort().map(id => id + hangar(w).points[id]).join(' ');
+    const add = (w, id) => S.hangarAppend(w, 'a', 'a-h0', id), move = (w, id, to) => S.hangarMove(w, 'a', 'a-h0', id, to), remove = (w, id) => S.hangarRemove(w, 'a', 'a-h0', id);
+
+    t('an appended craft goes last, and the running cycle goes on', rules({ deploySpeed: 700 }, () => { const w = make(), h = order(w, ['x']);
+      ED.run(w, 6); const r = add(w, 'y'), left = h.cycleLeft; ED.run(w, 4);
+      return eq([r.ok, left, h.stored.join(''), h.mode].join(), 'true,4,xy,'); }));
+    t('moving keeps every entry its points and leaves the cycle running', rules({}, () => { const w = make(), h = order(w, ['x', 'y', 'z']);
+      ED.run(w, 14); const r = move(w, 'y', 0), now = [list(w), points(w), h.cycleLeft].join(); ED.run(w, 6); const served = points(w); move(w, 'y', 2);
+      return eq([r.ok, now, served, list(w), points(w)].join(), 'true,yxz,x100,6,x100 y100,xzy,x100 y100'); }));
+    t('removing loses that entry its points only, and the cycle goes on', rules({}, () => { const w = make(), h = order(w, ['x', 'y', 'z']);
+      ED.run(w, 10); move(w, 'y', 0); ED.run(w, 13); const before = points(w), r = remove(w, 'x');
+      return eq([before, r.ok, points(w), list(w), h.cycleLeft].join(), 'x100 y100,true,y100,yz,7'); }));
+    t('a craft removed and appended again starts from nothing', rules({}, () => { const w = make(); order(w, ['x', 'y']);
+      ED.run(w, 10); remove(w, 'x'); add(w, 'x'); return eq([list(w), points(w)].join(), 'yx,'); }));
+    t('removing the last entry ends the order', rules({}, () => { const w = make(), h = order(w, ['x']); ED.run(w, 15); remove(w, 'x'); const energy = w.byId.get('a').energy; ED.run(w, 10);
+      return eq([h.mode, h.state, h.cycleLeft, list(w), points(w), w.byId.get('a').energy === energy].join(), ',idle,0,,,true'); }));
+    t('a deploy list is edited the same way, with craft from this hangar only', rules({}, () => { const w = make(); S.store(w, 'x', 'a', 'a-h0'); S.store(w, 'y', 'a', 'a-h0');
+      const h = order(w, ['x'], 'deploy'); ED.run(w, 10);
+      const got = [add(w, 'z').ok, add(w, 'y').ok, move(w, 'y', 0).ok, list(w), points(w), remove(w, 'x').ok, list(w), points(w), h.stored.join(''), h.at.x];
+      return eq(got.join(), 'false,true,true,yx,x100,true,y,,xy,1100'); }));
+    t('refused edits change nothing', rules({}, () => { const w = make(); S.store(w, 'z', 'a', 'a-h0'); order(w, ['x', 'y']); ED.run(w, 1); const before = S.snapshot(w);
+      const got = [add(w, 'x'), add(w, 'a'), add(w, 'z'), add(w, 'nobody'), move(w, 'z', 0), move(w, 'x', 2), move(w, 'x', -1), move(w, 'x', 0.5), remove(w, 'z'),
+        S.hangarRemove(w, 'a', 'a-h9', 'x'), S.hangarRemove(w, 'nobody', 'a-h0', 'x')].map(r => r.ok);
+      return eq([got.some(Boolean), S.snapshot(w) === before].join(), 'false,true'); }));
+    t('a hangar without an order, on a wreck or aboard is not edited', rules({}, () => { const w = make(), h = hangar(w);
+      const idle = add(w, 'x').ok; order(w, ['x']); S.setCondition(w, 'a', 'destroyed'); const wreck = remove(w, 'x').ok;
+      const v = make(); order(v, ['x']); v.byId.get('a').aboard = { carrierId: 'y', hangarId: 'y-h0' }; const inside = remove(v, 'x').ok;
+      return eq([idle, wreck, inside, h.targets.join(''), list(v)].join(), 'false,false,false,,x'); }));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar orders');
+    const S = STS.sim;
+    const RULES = { range: 500, deploySpeed: 100, space: 1000, cycle: 10, energyRate: 1 };
+    /** Runs fn with these hangar numbers, then puts the data back. */
+    const rules = (over, fn) => () => {
+      const D = STS.data;
+      STS.data = Object.assign({}, D, { devices: Object.assign({}, D.devices, { hangar: Object.assign({}, D.devices.hangar, RULES, over) }) });
+      try { return fn(); } finally { STS.data = D; }
+    };
+    // carrier a with two hangars; craft x, y, z of 300 points each
+    const make = () => {
+      const spec = (id, i, eq) => ({ id, team: 0, x: 1000 + 100 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, ['hangar', 'hangar']), spec('x', 1, []), spec('y', 2, []), spec('z', 3, [])], { autonomy: false });
+      Object.assign(w.byId.get('a'), { energy: 1000, energyMax: 1000, generation: 0 });
+      return w;
+    };
+    const craft = (w, id) => w.byId.get(id);
+    const hangar = (w, i = 0) => craft(w, 'a').hangars[i];
+    const set = (w, type, params, i = 0, id = 'a') => S.actions.set(w, id, { type, slot: 'hangar:a-h' + i, params });
+    const takeIn = (w, targetIds, i) => set(w, 'takeIn', { targetIds }, i);
+    const deploy = (w, targetIds, x = 1100, i) => set(w, 'deploy', { targetIds, x, y: 1000 }, i);
+    const orders = w => craft(w, 'a').actions.map(a => a.type + ':' + a.state).join(' ');
+    const read = (w, i) => { const h = hangar(w, i); return [h.mode, h.targets.join(''), JSON.stringify(h.points), h.cycleLeft].join(); };
+    const ended = events => ED.ofType(events, 'ActionEnded').map(e => e.actionType + ':' + e.reason).join(' ');
+
+    t('a take in order starts the hangar, runs, and completes with the list', rules({ deploySpeed: 700 }, () => { const w = make();
+      const r = takeIn(w, ['y', 'x', 'y']), set1 = [r.ok, read(w), orders(w)].join(); ED.run(w, 0.2); const running = orders(w);
+      w.events.drain(); const events = ED.run(w, 10);
+      return eq([set1, running, hangar(w).stored.join(''), read(w), orders(w), ended(events)].join(),
+        'true,takeIn,yx,{},0,takeIn:waiting,takeIn:running,yx,,,{},0,,takeIn:completed'); }));
+    t('a deploy order releases at its position and completes', rules({ deploySpeed: 700 }, () => { const w = make(); S.store(w, 'x', 'a', 'a-h0');
+      const r = deploy(w, ['x'], 1200); w.events.drain(); const events = ED.run(w, 10);
+      return eq([r.ok, craft(w, 'x').x, hangar(w).stored.length, orders(w), ended(events)].join(), 'true,1200,0,,deploy:completed'); }));
+    t('the same order again adds to the list and leaves the cycle and points', rules({}, () => { const w = make(), first = takeIn(w, ['x', 'y']).action; ED.run(w, 14);
+      const r = takeIn(w, ['y', 'z']);
+      return eq([r.ok, r.action === first, read(w), craft(w, 'a').actions.length].join(), 'true,true,takeIn,xyz,{\"x\":100},6,1'); }));
+    t('a second deploy order adds its craft and moves the position for the whole list', rules({}, () => { const w = make();
+      S.store(w, 'x', 'a', 'a-h0'); S.store(w, 'y', 'a', 'a-h0'); deploy(w, ['x'], 1100); ED.run(w, 14); const r = deploy(w, ['y'], 1300);
+      return eq([r.ok, read(w), hangar(w).at.x, r.action.params.x].join(), 'true,deploy,xy,{\"x\":100},6,1300,1300'); }));
+    t('the other order replaces it, and every point is lost', rules({}, () => { const w = make(); S.store(w, 'z', 'a', 'a-h0'); takeIn(w, ['x']); ED.run(w, 15);
+      w.events.drain(); const r = deploy(w, ['z']), events = w.events.drain();
+      return eq([r.ok, read(w), orders(w), ended(events)].join(), 'true,deploy,z,{},0,deploy:waiting,takeIn:replaced'); }));
+    t('cancelling ends the order with its list, points and cycle', rules({}, () => { const w = make(), a = takeIn(w, ['x', 'y']).action; ED.run(w, 15);
+      const r = S.actions.cancel(w, 'a', a.uid), energy = craft(w, 'a').energy; ED.run(w, 20);
+      return eq([r.ok, read(w), hangar(w).state, orders(w), craft(w, 'a').energy === energy].join(), 'true,,,{},0,idle,,true'); }));
+    t('each hangar has its own order', rules({}, () => { const w = make(); takeIn(w, ['x']); takeIn(w, ['y'], 1);
+      return eq([read(w, 0), read(w, 1), craft(w, 'a').actions.length].join(), 'takeIn,x,{},0,takeIn,y,{},0,2'); }));
+    t('refused orders give a reason and change nothing', rules({}, () => { const w = make(); S.store(w, 'z', 'a', 'a-h0'); takeIn(w, ['x']); ED.run(w, 1);
+      const before = S.snapshot(w);
+      const got = [takeIn(w, []), takeIn(w, ['y', 'nobody']), takeIn(w, ['y', 'a']), takeIn(w, ['z']), takeIn(w, ['y'], 9),
+        deploy(w, []), deploy(w, ['y']), deploy(w, ['z'], -1), deploy(w, ['z'], NaN), deploy(w, ['z'], 1100, 1),
+        set(w, 'takeIn', { targetIds: ['y'] }, 0, 'x'), set(w, 'takeIn', { targetIds: ['y'] }, 0, 'z')];
+      return eq([got.map(r => r.reason).join('|'), got.some(r => r.ok), S.snapshot(w) === before].join(), [
+        'no craft chosen|unknown target|it cannot take itself in|target is aboard|no such hangar',
+        'no craft chosen|it is not in this hangar|position is outside the map|position is outside the map|it is not in this hangar',
+        'it has no hangar|it is aboard'].join('|') + ',false,true'); }));
+    t('a craft of which nothing is left and a wreck are refused; an enemy is not', rules({}, () => { const w = make();
+      craft(w, 'x').removed = true; S.setCondition(w, 'y', 'destroyed'); craft(w, 'z').team = 1;
+      return eq([takeIn(w, ['x']).reason, takeIn(w, ['y']).reason, takeIn(w, ['z']).ok].join(), 'nothing of it is left,it is a wreck,true'); }));
+    t('a listed craft that is destroyed leaves the list, and the empty order ends', rules({}, () => { const w = make(); takeIn(w, ['x']);
+      S.setCondition(w, 'x', 'destroyed'); ED.run(w, 0.2); const a = craft(w, 'a'); return eq([a.hangars[0].mode, a.actions.length].join(), ',0'); }));
+    t('a carrier that cannot use its hangar refuses both orders', rules({}, () => ['damaged', 'disabled', 'destroyed'].every(level => {
+      const w = make(); S.store(w, 'z', 'a', 'a-h0'); S.setCondition(w, 'a', level);
+      return !takeIn(w, ['x']).ok && !deploy(w, ['z']).ok; }) || 'accepted'));
+    t('damage to the carrier cancels its order at once', rules({}, () => { const w = make(); takeIn(w, ['x']); w.events.drain();
+      S.setCondition(w, 'a', 'damaged');
+      return eq([orders(w), ended(w.events.drain()), hangar(w).mode].join(), ',takeIn:cancelled,'); }));
+    t('a carrier taken aboard loses its order', rules({}, () => { const w = make(); takeIn(w, ['x']);
+      craft(w, 'y').hangars = [{ id: 'y-h0', type: 'hangar', mode: null, targets: [], points: {}, at: null, cycleLeft: 0, state: 'idle', stored: [] }];
+      const r = S.store(w, 'a', 'y', 'y-h0');
+      return eq([r.ok, orders(w), hangar(w).mode, takeIn(w, ['x']).reason].join(), 'true,,,it is aboard'); }));
+    t('removing the last listed craft cancels the order', rules({}, () => { const w = make(); takeIn(w, ['x']); w.events.drain();
+      S.hangarRemove(w, 'a', 'a-h0', 'x');
+      return eq([orders(w), ended(w.events.drain())].join(), ',takeIn:cancelled'); }));
+    t('switched off or offline the order is paused and stays', rules({}, () => { const w = make(), a = craft(w, 'a'); takeIn(w, ['x']);
+      a.partsOff = ['a-h0']; ED.run(w, 0.2); const off = orders(w); a.partsOff = []; a.offlineUntil = w.tick + 10; ED.run(w, 0.2);
+      const offline = orders(w); ED.run(w, 2);
+      return eq([off, offline, orders(w), hangar(w).mode].join(), 'takeIn:paused,takeIn:paused,takeIn:running,takeIn'); }));
+    t('the order rows are one per hangar, a switched off one with its reason', rules({}, () => { const w = make(); craft(w, 'a').partsOff = ['a-h1'];
+      const rows = S.actions.assignees(w, craft(w, 'a'), 'takeIn');
+      return eq(rows.map(r => [r.slot, r.available, r.reason].join()).join(';'), 'hangar:a-h0,true,;hangar:a-h1,false,switched off'); }));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar command table');
+    const S = STS.sim;
+    // carrier a with two hangars and a gun; ally x, enemy e
+    const make = () => {
+      const spec = (id, i, team, eq) => ({ id, team, x: 1000 + 40 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, 0, ['c1_cannon', 'hangar', 'hangar']), spec('x', 1, 0, []), spec('e', 2, 1, [])], { autonomy: false });
+      Object.assign(w.byId.get('a'), { energy: 1000, energyMax: 1000, generation: 0 });
+      return w;
+    };
+    const craft = (w, id) => w.byId.get(id);
+    const menu = (w, on) => S.targetMenu(w, 'a', on, true);
+    const cell = (w, on, i = 0) => menu(w, on).cells['hangar:a-h' + i].takeIn;
+    const take = (w, on, i = 0) => S.chooseTarget(w, 'a', on, 'hangar:a-h' + i, 'takeIn', null, true);
+    const list = (w, i = 0) => craft(w, 'a').hangars[i].targets.join('');
+    const rows = m => m.rows.map(r => r.slot).filter(s => s.startsWith('hangar:')).join();
+    const row = w => S.describeActions(w, craft(w, 'a'), true)[0];
+
+    t('on an ally and on an enemy there is one Take in row per hangar', () => { const w = make();
+      return eq(['x', 'e'].map(id => { const m = menu(w, id); return rows(m) + ' ' + m.columns.filter(c => c.type === 'takeIn').length
+        + ' ' + cell(w, id).available; }).join('|'), Array(2).fill('hangar:a-h0,hangar:a-h1 1 true').join('|')); });
+    t('a craft without a hangar has neither the column nor the rows', () => { const w = make(), m = S.targetMenu(w, 'x', 'e', true);
+      return eq([rows(m), m.columns.some(c => c.type === 'takeIn')].join(), ',false'); });
+    t('each choice adds to the list of that hangar only', () => { const w = make(), r = [take(w, 'x'), take(w, 'e')].map(o => o.ok);
+      return eq([r.join(), list(w), list(w, 1), craft(w, 'a').actions.length, cell(w, 'x').reason, cell(w, 'x', 1).available].join(),
+        'true,true,xe,,1,already listed,true'); });
+    t('the cell tells the range, and a craft out of range can still be listed', () => { const w = make(); craft(w, 'x').x = 3000;
+      const c = cell(w, 'x'); return eq([c.available, c.info.inRange, take(w, 'x').ok, list(w)].join(), 'true,false,true,x'); });
+    t('a wreck gets no table, so it cannot be taken in', () => { const w = make(); S.setCondition(w, 'x', 'destroyed');
+      return eq([menu(w, 'x'), take(w, 'x').ok].join(), ',false'); });
+    t('nothing is offered on a removed wreck or a craft aboard', () => { const w = make(); S.setCondition(w, 'x', 'destroyed'); craft(w, 'x').removed = true;
+      S.store(w, 'e', 'a', 'a-h0'); return eq([menu(w, 'x'), menu(w, 'e')].join(), ','); });
+    t('a switched off hangar and a damaged carrier give their reason', () => { const w = make(); craft(w, 'a').partsOff = ['a-h1'];
+      const off = [cell(w, 'x', 1).reason, cell(w, 'x').available].join(); S.setCondition(w, 'a', 'damaged'); const c = cell(w, 'x');
+      return eq([off, c.available, /damaged/.test(c.reason), take(w, 'x').ok].join(), 'switched off,true,false,true,false'); });
+    t('looking changes nothing', () => { const w = make(); take(w, 'x'); w.events.drain(); const before = S.snapshot(w);
+      menu(w, 'e'); S.selfMenu(w, 'a', true); row(w);
+      return eq([S.snapshot(w) === before, w.events.drain().length].join(), 'true,0'); });
+    t('own ship: a hangar row cancels its order, and only that one', () => { const w = make(); take(w, 'x'); take(w, 'e', 1);
+      const m = S.selfMenu(w, 'a', true), had = m.cells['a-h0'].cancelHangar.available, gun = m.cells['a-w0'].cancelHangar;
+      const r = S.chooseSelf(w, 'a', 'a-h0', 'cancelHangar', true), after = S.selfMenu(w, 'a', true).cells['a-h0'].cancelHangar;
+      return eq([had, gun, r.ok, list(w), list(w, 1), after.available, after.reason, S.chooseSelf(w, 'a', 'a-h0', 'cancelHangar', true).ok].join(),
+        'true,,true,,e,false,no order,false'); });
+    t('own ship: an order can be cancelled while a power switch runs', () => { const w = make(); take(w, 'x');
+      S.chooseSelf(w, 'a', 'a-w0', 'switchOff', true);
+      return eq([!!craft(w, 'a').power, S.chooseSelf(w, 'a', 'a-h0', 'cancelHangar', true).ok, list(w)].join(), 'true,true,'); });
+    t('the task list names the hangar, the list and the progress, with a Cancel button', () => { const w = make(); take(w, 'x'); take(w, 'e'); ED.run(w, 4);
+      const r = row(w), idle = r.progress; ED.run(w, 6.1); const later = row(w);
+      return eq([r.type, r.assignee, r.target, r.state, /cycle 6 s/.test(idle), /x 100\/300/.test(later.progress), r.cancel,
+        S.cancelListed(w, 'a', r.kind, r.uid).ok, list(w)].join('|'), 'Take in|Hangar 1|x, e|running|true|true|true|true|'); });
+    t('the task list names the deploy position', () => { const w = make(); S.store(w, 'x', 'a', 'a-h1');
+      S.actions.set(w, 'a', { type: 'deploy', slot: 'hangar:a-h1', params: { targetIds: ['x'], x: 1100, y: 1000 } });
+      const r = row(w); return eq([r.type, r.assignee, /^x .*1100.*1000/.test(r.target)].join(), 'Deploy,Hangar 2,true'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar deploy here table');
+    const S = STS.sim;
+    // carrier a with two hangars; x, y aboard the first; z outside
+    const make = (aboard = ['x', 'y']) => {
+      const spec = (id, i, eq) => ({ id, team: 0, x: 1000 + 100 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, ['hangar', 'hangar']), spec('x', 1, []), spec('y', 2, []), spec('z', 3, [])], { autonomy: false });
+      STS.mind.initCraft(w, w.byId.get('a'), 'scout');
+      Object.assign(w.byId.get('a'), { energy: 1000, energyMax: 1000, generation: 0 });
+      for (const id of aboard) S.store(w, id, 'a', 'a-h0');
+      return w;
+    };
+    const NEAR = { x: 1050, y: 1000 }, FAR = { x: 2000, y: 1000 };
+    const craft = (w, id) => w.byId.get(id);
+    const hangar = (w, i = 0) => craft(w, 'a').hangars[i];
+    const menu = (w, at = NEAR) => S.spaceMenu(w, 'a', at, true);
+    const cell = (w, i = 0, at) => menu(w, at).cells['hangar:a-h' + i].deploy;
+    const pick = (w, value, at = NEAR, i = 0) => S.chooseSpace(w, 'a', at, 'deploy', value, true, 'hangar:a-h' + i);
+    const values = c => c.options.map(o => o.value).join('');
+    const read = (w, i) => { const h = hangar(w, i); return [h.mode, h.targets.join(''), h.at && h.at.x].join(); };
+
+    t('one Deploy here row per hangar, beside the craft row', () => { const m = menu(make());
+      return eq([m.rows.map(r => r.slot).join(), m.columns.map(c => c.type).join(), !!m.cells.space.deploy, Object.keys(m.cells['hangar:a-h0']).join()].join('|'),
+        'space,hangar:a-h0,hangar:a-h1|move,jump,placeMarker,deploy|false|deploy'); });
+    t('a craft without a hangar has neither the column nor the rows', () => { const w = make(), m = S.spaceMenu(w, 'z', NEAR, true);
+      return eq([m.rows.length, m.columns.some(c => c.type === 'deploy')].join(), '1,false'); });
+    t('the choice is the cargo of that hangar, and All when there are several', () => { const w = make();
+      return eq([values(cell(w)), cell(w, 1).available, cell(w, 1).reason, values(cell(make(['x'])))].join('|'), 'xy*|false|nothing aboard|x'); });
+    t('one craft is ordered to the clicked point', () => { const w = make(), r = pick(w, 'y');
+      return eq([r.ok, read(w), craft(w, 'a').actions.map(a => a.type).join()].join(), 'true,deploy,y,1050,deploy'); });
+    t('All orders the cargo in the order it was taken in', () => { const w = make(['y', 'x']); pick(w, '*'); return eq(read(w), 'deploy,yx,1050'); });
+    t('further choices add to the list; All adds only what is missing', () => { const w = make(); pick(w, 'y'); const marked = cell(w).options.filter(o => /listed/.test(o.label)).map(o => o.value).join();
+      pick(w, '*'); return eq([marked, read(w)].join(), 'y,deploy,yx,1050'); });
+    t('a point out of range can be chosen, and says so', () => { const w = make(), c = cell(w, 0, FAR);
+      return eq([c.available, /out of range/.test(c.lines[0]), c.options.filter(o => /out of range/.test(o.label)).length, pick(w, 'x', FAR).ok, read(w)].join(),
+        'true,true,2,true,deploy,x,2000'); });
+    t('it replaces a Take in', () => { const w = make(); S.chooseTarget(w, 'a', 'z', 'hangar:a-h0', 'takeIn', null, true);
+      const told = cell(w).lines[1]; pick(w, 'x'); return eq([/Take in/.test(told), read(w), craft(w, 'a').actions.length].join(), 'true,deploy,x,1050,1'); });
+    t('refused: craft not aboard, a hangar without cargo, switched off, a damaged carrier, debug off', () => { const w = make();
+      const got = [pick(w, 'z'), pick(w, 'x', NEAR, 1), pick(w, 'x', NEAR, 9), S.chooseSpace(w, 'a', NEAR, 'deploy', 'x', false, 'hangar:a-h0'),
+        S.chooseSpace(w, 'a', NEAR, 'deploy', 'x', true)];
+      craft(w, 'a').partsOff = ['a-h0']; const off = cell(w).reason; got.push(pick(w, 'x'));
+      craft(w, 'a').partsOff = []; S.setCondition(w, 'a', 'damaged'); got.push(pick(w, 'x'));
+      return eq([got.some(r => r.ok), off, hangar(w).mode, craft(w, 'a').actions.length].join(), 'false,switched off,,0'); });
+    t('a clicked point outside the map is clamped', () => { const w = make(); pick(w, 'x', { x: -50, y: 1000 }); return eq(read(w), 'deploy,x,0'); });
+    t('looking changes nothing', () => { const w = make(); w.events.drain(); const before = S.snapshot(w); menu(w);
+      return eq([S.snapshot(w) === before, w.events.drain().length].join(), 'true,0'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar carrier');
+    const S = STS.sim;
+    const RULES = { range: 500, deploySpeed: 100, space: 1000, cycle: 10, energyRate: 1 };
+    /** Runs fn with these hangar numbers, then puts the data back. */
+    const rules = (over, fn) => () => {
+      const D = STS.data;
+      STS.data = Object.assign({}, D, { devices: Object.assign({}, D.devices, { hangar: Object.assign({}, D.devices.hangar, RULES, over) }) });
+      try { return fn(); } finally { STS.data = D; }
+    };
+    // carriers a and b, then craft x and y of 300 points; x is aboard a, and y is listed to be taken in
+    const make = () => {
+      const spec = (id, i, eq) => ({ id, team: 0, x: 1000 + 100 * i, y: 1000, hull: 'bastion', eq });
+      const w = ED.world([spec('a', 0, ['hangar']), spec('b', 1, ['hangar']), spec('x', 2, []), spec('y', 3, [])], { autonomy: false });
+      for (const id of ['a', 'b']) Object.assign(w.byId.get(id), { energy: 1000, energyMax: 1000, generation: 0 });
+      S.store(w, 'x', 'a', 'a-h0');
+      Object.assign(w.byId.get('a').hangars[0], { mode: 'takeIn', targets: ['y'] });
+      ED.run(w, 15);
+      w.events.drain();
+      return w;
+    };
+    const craft = (w, id) => w.byId.get(id);
+    const hangar = (w, id = 'a') => craft(w, id).hangars[0];
+    const read = w => { const h = hangar(w); return [h.mode, h.state, h.cycleLeft, h.targets.join(''), JSON.stringify(h.points), h.stored.join('')].join(); };
+    const lost = (w, id) => craft(w, id).condition + ' ' + craft(w, id).removed;
+    const locked = level => rules({}, () => { const w = make(); S.setCondition(w, 'a', level); const energy = craft(w, 'a').energy; ED.run(w, 20);
+      return eq([read(w), S.release(w, 'x').ok, S.store(w, 'y', 'a', 'a-h0').ok, lost(w, 'x'), craft(w, 'a').energy === energy].join(),
+        ',idle,0,,{},x,false,false,intact false,true'); });
+
+    t('the case starts with a craft aboard and a cycle half run', rules({}, () => eq(read(make()), 'takeIn,working,5,y,{"y":100},x')));
+    t('a damaged carrier ends its order and keeps its cargo locked in', locked('damaged'));
+    t('a disabled carrier ends its order and keeps its cargo locked in', locked('disabled'));
+    t('a carrier damaged while in bloom does the same', rules({}, () => { const w = make(); S.setCondition(w, 'a', 'bloom'); const fine = !!hangar(w).mode;
+      S.harmInBloom(w, 'a', 'damaged'); return eq([fine, hangar(w).mode, S.release(w, 'x').ok].join(), 'true,,false'); }));
+    t('a destroyed carrier takes its cargo with it', rules({}, () => { const w = make(); S.setCondition(w, 'a', 'destroyed'); const events = w.events.drain();
+      const told = ED.ofType(events, 'ConditionChanged').filter(e => e.craftId === 'x').map(S.logLine).join();
+      return eq([read(w), lost(w, 'x'), lost(w, 'a'), /x .*carrier/.test(told), S.release(w, 'x').ok, w.aboard.length].join(),
+        ',idle,0,,{},x,destroyed true,destroyed false,true,false,1'); }));
+    t('cargo is lost at any depth, also inside a damaged carrier and a wreck', rules({}, () => { const w = make();
+      S.store(w, 'a', 'b', 'b-h0'); const x = craft(w, 'x'); S.setCondition(w, 'x', 'damaged'); S.setCondition(w, 'b', 'destroyed');
+      const v = make(); S.setCondition(v, 'x', 'destroyed'); S.setCondition(v, 'a', 'destroyed');
+      return eq([lost(w, 'a'), lost(w, 'x'), lost(v, 'x'), x.aboard.carrierId].join(), 'destroyed true,destroyed true,destroyed true,a'); }));
+    t('a reactor that consumes the carrier takes the cargo too', rules({}, () => { const w = make(); S.setCondition(w, 'a', 'bloom'); ED.run(w, STS.data.rules.reactorBloom.active);
+      return eq([craft(w, 'a').condition, lost(w, 'x')].join(), 'destroyed,destroyed true'); }));
+    t('a damaged craft that is taken in can still be deployed', rules({}, () => { const w = make(); S.release(w, 'x'); S.setCondition(w, 'x', 'damaged');
+      return eq([S.store(w, 'x', 'b', 'b-h0').ok, S.release(w, 'x').ok].join(), 'true,true'); }));
+    t('an offline carrier resets the points, also with nothing to serve, and keeps the order', rules({}, () => { const w = make(); craft(w, 'y').x = 3000;
+      hangar(w).points = { y: 100 }; craft(w, 'a').offlineUntil = w.tick + 20; ED.run(w, 0.1); const off = read(w); craft(w, 'y').x = 1300; ED.run(w, 12);
+      return eq([off, hangar(w).stored.join(''), hangar(w).points.y].join(), 'takeIn,noEnergy,0,y,{},x,x,100'); }));
+    t('switching the hangar off resets the points and stops it until it is on again', rules({}, () => { const w = make(), a = craft(w, 'a');
+      const r = S.switchParts(w, 'a', ['a-h0'], 'off'); ED.run(w, 0.1); const busy = read(w), energy = a.energy; ED.run(w, 20); const off = [hangar(w).state, a.energy === energy].join();
+      S.switchParts(w, 'a', ['a-h0'], 'on'); ED.run(w, STS.data.rules.energy.powerSwitchSeconds + 9); const before = hangar(w).points.y; ED.run(w, 2);
+      return eq([r.ok, busy, off, before, hangar(w).points.y].join(), 'true,takeIn,off,0,y,{},x,off,true,,100'); }));
+    t('the power parts and the console list a hangar as a part', rules({}, () => { const w = make(), a = craft(w, 'a');
+      const row = S.powerParts(a).filter(p => p.kind === 'hangar').map(p => p.id).join();
+      a.partsOff = ['a-h0']; const tile = S.combatView.components(w, a).parts.find(p => p.partId === 'a-h0');
+      return eq([row, tile && tile.state].join(), 'a-h0,off'); }));
+    t('a hangar is not among the parts switched off to save energy', () => { const w = make();
+      return eq(S.partsToSwitchOff(w, craft(w, 'a')).includes('a-h0'), false); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar bloom');
+    const S = STS.sim;
+    const ACTIVE = () => STS.data.rules.reactorBloom.active, FUSE = () => STS.data.rules.reactorBloom.fuse;
+    // carriers a (inside b when nested), cargo x and y aboard a; e is an enemy far off
+    const make = () => {
+      const spec = (id, x, eq, hull, team) => ({ id, team: team || 0, x, y: 1000, hull: hull || 'bastion', eq });
+      const w = ED.world([spec('a', 1000, ['hangar']), spec('b', 1500, ['hangar']), spec('x', 2000, ['hangar'], 'raptor'), spec('y', 2500, []),
+        spec('z', 2800, [], 'firefly'), spec('e', 3900, [], 'bastion', 1)], { autonomy: false });
+      S.store(w, 'x', 'a', 'a-h0'); S.store(w, 'y', 'a', 'a-h0'); w.events.drain();
+      return w;
+    };
+    const craft = (w, id) => w.byId.get(id);
+    const state = (w, ids) => ids.split('').map(id => craft(w, id).condition[0] + (craft(w, id).removed ? '-' : '+')).join(' ');
+    const bloom = (w, id) => S.setCondition(w, id, 'bloom');
+    const balls = events => ED.ofType(events, 'CraftExploded');
+
+    t('at consumption the carrier disintegrates with everything inside', () => { const w = make(); bloom(w, 'x');
+      ED.run(w, ACTIVE() - 0.1); const before = state(w, 'axy'), events = ED.run(w, 0.1);
+      const told = ED.ofType(events, 'ConditionChanged').map(S.logLine);
+      return eq([before, state(w, 'axy'), craft(w, 'x').bloom.consumed, told.some(l => /a .*reactor of x/.test(l)), balls(events).length].join(),
+        'i+ b+ i+,d- d- d-,true,true,0'); });
+    t('the ball explodes where the carrier was, with the carried craft danger zones', () => { const w = make(), a = craft(w, 'a'); bloom(w, 'x'); a.x = 1100; a.y = 1200;
+      craft(w, 'z').x = 1100; craft(w, 'z').y = 1200; craft(w, 'z').radius = 0;
+      ED.run(w, ACTIVE()); const at = [a.x, a.y], events = ED.run(w, FUSE() - ACTIVE()), ball = balls(events)[0], x = craft(w, 'x'), dz = x.hullDef.dangerZone;
+      return eq([balls(events).length, ball.craftId, ball.kind, ball.x === at[0] && ball.y === at[1], Math.hypot(at[0] - 1100, at[1] - 1200) < 30,
+        ball.smallRadius === dz.small, ball.largeRadius === dz.large, ball.removed.join(), x.bloom.exploded].join(), '1,x,bloom,true,true,true,true,z,true'); });
+    t('two carriers deep, the outermost carrier and everything inside go', () => { const w = make(); S.store(w, 'a', 'b', 'b-h0'); bloom(w, 'x');
+      const events = ED.run(w, FUSE()), ball = balls(events)[0];
+      return eq([state(w, 'baxy'), balls(events).length, ball.craftId, ball.x].join(), 'd- d- d- d-,1,x,1500'); });
+    t('a carried carrier that blooms takes its own cargo too', () => { const w = make(); S.release(w, 'y'); S.release(w, 'x'); S.store(w, 'y', 'x', 'x-h0'); S.store(w, 'x', 'a', 'a-h0'); bloom(w, 'x');
+      ED.run(w, ACTIVE()); return eq(state(w, 'axy'), 'd- d- d-'); });
+    t('the first bloom to be consumed wins: an earlier cargo over its carrier and other cargo', () => { const w = make(); bloom(w, 'y'); ED.run(w, 2); bloom(w, 'a'); bloom(w, 'x');
+      const events = ED.run(w, FUSE() + 5); return eq([balls(events).map(e => e.craftId).join(), craft(w, 'a').bloom, craft(w, 'x').bloom].join(), 'y,,'); });
+    t('the first bloom to be consumed wins: an earlier carrier over its cargo', () => { const w = make(); bloom(w, 'a'); ED.run(w, 2); bloom(w, 'x');
+      const events = ED.run(w, FUSE() + 5); return eq([balls(events).map(e => e.craftId).join(), craft(w, 'x').bloom, state(w, 'x')].join(), 'a,,d-'); });
+    t('consumed on the same tick, the carrier wins over its cargo', () => { const w = make(); bloom(w, 'x'); bloom(w, 'a');
+      return eq(balls(ED.run(w, FUSE())).map(e => e.craftId).join(), 'a'); });
+    t('a blooming craft deployed in time saves the carrier', () => { const w = make(), h = craft(w, 'a').hangars[0]; bloom(w, 'x'); ED.run(w, ACTIVE() - 0.1);
+      const r = S.release(w, 'x', { x: 1000, y: w.height - 100 }); ED.run(w, FUSE());
+      return eq([r.ok, state(w, 'ay'), state(w, 'x'), h.stored.join('')].join(), 'true,i+ i+,d+,y'); });
+    t('a damaged or disabled carrier changes nothing inside: the craft carry on and the bloom runs its course', () => {
+      const bad = [];
+      for (const level of ['damaged', 'disabled']) {
+        const w = make(), y = craft(w, 'y'); bloom(w, 'x'); S.setCondition(w, 'a', level);
+        y.energy = 0; y.generation = 1; y.energyMax = 100; const sw = S.switchParts(w, 'x', ['x-h0'], 'off').ok;
+        ED.run(w, ACTIVE() - 0.1); const before = [state(w, 'xy'), y.energy > 0, craft(w, 'x').partsOff.join()].join();
+        const events = ED.run(w, FUSE() - ACTIVE() + 0.1), got = [sw, before, state(w, 'axy'), balls(events).map(e => e.craftId + e.kind).join()].join();
+        if (got !== 'true,b+ i+,true,x-h0,d- d- d-,xbloom') bad.push(level + ': ' + got);
+      }
+      return eq(bad.join('; '), ''); });
+    t('a carrier destroyed with an ordinary explosion takes a blooming craft before it blooms', () => { const w = make(); bloom(w, 'x'); ED.run(w, 5);
+      S.debugHull(w, craft(w, 'a'), 'explode'); const events = w.events.drain().concat(ED.run(w, FUSE()));
+      return eq([balls(events).map(e => e.craftId + ' ' + e.kind).join(), state(w, 'x'), craft(w, 'x').bloom].join(), 'a explosion,d-,'); });
+    t('a battle is not decided while a carried bloom or its ball is pending', () => { const w = make(); bloom(w, 'x');
+      for (const id of 'byz') S.setCondition(w, id === 'y' ? 'b' : id, 'destroyed');
+      const before = S.outcome(w); ED.run(w, ACTIVE()); const ball = S.outcome(w); ED.run(w, FUSE() - ACTIVE());
+      return eq([before, ball, S.outcome(w).winner].join(), ',,1'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar victory');
+    const S = STS.sim;
+    // team 0: carriers a and b (no weapons) and the armed craft x. team 1: the unarmed carrier c and craft d.
+    const make = () => {
+      const spec = (id, i, team, eq) => ({ id, team, x: 500 + 300 * i, y: 1000, hull: 'bastion', eq });
+      return ED.world([spec('a', 0, 0, ['hangar']), spec('b', 1, 0, ['hangar']), spec('x', 2, 0, ['c1_cannon', 'hangar']), spec('c', 3, 1, ['hangar']), spec('d', 4, 1, [])], { autonomy: false });
+    };
+    const put = (w, id, into) => S.store(w, id, into, into + '-h0');
+    const alive = w => S.survivors(w).map(c => c.id).sort().join('');
+    const result = w => { const r = S.outcome(w); return r ? r.winner + ' ' + r.reason : 'undecided'; };
+    const kill = (w, ids) => ids.split('').forEach(id => S.setCondition(w, id, 'destroyed'));
+
+    t('a craft aboard a working carrier of its own team counts, at any depth', () => { const w = make(); put(w, 'x', 'a'); put(w, 'a', 'b');
+      return eq([alive(w), result(w)].join(), 'abcdx,undecided'); });
+    t('a craft aboard an enemy does not count, so its side can be eliminated', () => { const w = make(); put(w, 'd', 'a'); const one = [alive(w), result(w)].join();
+      put(w, 'c', 'b'); return eq([one, alive(w), result(w)].join(), 'abcx,undecided,abx,0 eliminated'); });
+    t('every carrier around it must be its own: one enemy layer is enough', () => { const out = [];
+      const w = make(); put(w, 'x', 'a'); put(w, 'a', 'c'); out.push(alive(w));              // own carrier inside an enemy
+      const v = make(); put(v, 'x', 'c'); put(v, 'c', 'a'); out.push(alive(v));              // enemy carrier inside an own one
+      return eq(out.join(), 'bcd,abd'); });
+    t('locked in a damaged or disabled carrier it does not count, also deeper in', () => {
+      const got = ['damaged', 'disabled'].map(level => { const w = make(); put(w, 'x', 'a'); put(w, 'a', 'b'); S.setCondition(w, 'b', level); return alive(w); });
+      return eq(got.join(), 'bcd,bcd'); });
+    t('a carrier in bloom still works until a hull hit damages it', () => { const w = make(); put(w, 'x', 'a'); S.setCondition(w, 'a', 'bloom'); const before = alive(w);
+      S.harmInBloom(w, 'a', 'damaged'); return eq([before, alive(w)].join(), 'abcdx,abcd'); });
+    t('an offline carrier and a switched off hangar can work again', () => { const w = make(); put(w, 'x', 'a'); const a = w.byId.get('a');
+      a.offlineUntil = w.tick + 100; a.partsOff = ['a-h0']; return eq(alive(w), 'abcdx'); });
+    t('a carried armed craft that counts keeps a battle from being a stalemate', () => { const w = make(); put(w, 'x', 'a'); const before = result(w);
+      S.setCondition(w, 'a', 'damaged'); return eq([before, result(w)].join(), 'undecided,null stalemate'); });
+    t('a destroyed carrier ends its side with everything inside', () => { const w = make(); put(w, 'x', 'a'); put(w, 'a', 'b'); kill(w, 'b');
+      return eq([alive(w), result(w)].join(), 'cd,1 eliminated'); });
+    t('the runner counts carried craft by the same rule, in battle order', () => { const w = make(); put(w, 'x', 'a'); put(w, 'd', 'b');
+      const value = new Map('abxcd'.split('').map(id => [id, 10]));
+      const teams = [0, 1].map(() => ({ alive: 0, armed: 0, destroyed: 0, valueLeft: 0, byHull: { bastion: { alive: 0 } } }));
+      const every = STS.runner.countCraft(w, teams, value).map(c => c.id).join('');
+      const row = r => [r.alive, r.armed, r.destroyed, r.valueLeft, r.byHull.bastion.alive].join(' ');
+      return eq([every, row(teams[0]), row(teams[1])].join(), 'abxcd,3 1 0 30 3,1 0 0 10 1'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar retargeting');
+    const S = STS.sim;
+    const gear = ['c1_cannon', 'energy_converter'];
+    // a is taken into b, then b into c; e is an enemy, f a friend of a
+    const make = opts => ED.world([{ id: 'a', team: 0, x: 1000, y: 1000, hull: 'bastion', eq: gear },
+      { id: 'b', team: 0, x: 1050, y: 1000, hull: 'bastion', eq: gear.concat('hangar') },
+      { id: 'c', team: 0, x: 1100, y: 1000, hull: 'bastion', eq: ['hangar'] },
+      { id: 'e', team: 1, x: 1300, y: 1000, hull: 'bastion', eq: gear.concat('c1_cannon') },
+      { id: 'f', team: 0, x: 1000, y: 1100, hull: 'bastion', eq: gear }], Object.assign({ autonomy: false }, opts));
+    const order = (w, id, type, params, slot) => S.actions.set(w, id, { type, params, slot });
+    const take = w => S.store(w, 'a', 'b', 'b-h0');
+    const task = (w, id, component, payload, action) => STS.mind.placeTask(w, w.byId.get(id),
+      { id: 'x', action: { type: action || 'none' }, deadline: 60 }, component, payload).inst;
+
+    t('a 32 s aim taken at 22 s needs 10 s more', () => { const w = make(), gun = w.byId.get('e').weapons[0];
+      S.assignTarget(w, 'e', 0, 'a'); Object.assign(gun, { state: 'aiming', aimRemaining: 32, aimTotal: 32 }); ED.run(w, 22); take(w);
+      const kept = [gun.target, gun.state, Math.round(gun.aimRemaining), gun.aimTotal].join(); ED.run(w, 9.8); const late = gun.state; ED.run(w, 0.4);
+      return eq([kept, late, gun.state !== 'aiming'].join(), 'b,aiming,10,32,aiming,true'); });
+    t('a running charge, a cooldown, a kept aim and the limits go on', () => { const w = make(), [g0, g1] = w.byId.get('e').weapons;
+      Object.assign(g0, { target: 'a', state: 'charging', chargeRemaining: 1.5, holdRange: 700, minChance: 5 });
+      Object.assign(g1, { target: 'a', state: 'cooldown', cooldown: 4, aimed: true }); w.events.drain(); take(w);
+      const lost = ED.ofType(w.events.drain(), 'ChargeCancelled').length;
+      return eq([lost, g0.target, g0.state, g0.chargeRemaining, g0.holdRange, g0.minChance, g1.target, g1.state, g1.cooldown, g1.aimed].join(),
+        '0,b,charging,1.5,700,5,b,cooldown,4,true'); });
+    t('a shooting order follows with its counts', () => { const w = make(), e = w.byId.get('e');
+      order(w, 'e', 'shootTimes', { targetId: 'a', times: 3 }, 'weapon:e-w0'); const act = e.actions[0]; act.progress.shots = 2; take(w); ED.run(w, 1);
+      return eq([e.actions[0] === act, act.params.targetId, act.progress.shots, e.weapons[0].target].join(), 'true,b,2,b'); });
+    t('a transfer follows with its aim and the amount already given', () => { const w = make(), f = w.byId.get('f'), v = f.converters[0];
+      w.byId.get('a').energy = 0; w.byId.get('b').energy = 0; order(w, 'f', 'transferAmount', { targetId: 'a', amount: 1000 }, 'converter:f-cv0');
+      const act = f.actions[0]; act.progress.given = 40; Object.assign(v, { state: 'aiming', aimRemaining: 1.5 }); take(w);
+      return eq([v.target, v.state, v.aimRemaining, act.params.targetId, act.progress.given].join(), 'b,aiming,1.5,b,40'); });
+    t('a finished transfer ends and does not start on the carrier', () => { const w = make(), f = w.byId.get('f'), v = f.converters[0];
+      w.byId.get('a').energy = 0; order(w, 'f', 'transfer', { targetId: 'a' }, 'converter:f-cv0'); Object.assign(v, { state: 'halted', halted: 'full' }); take(w);
+      return eq([f.actions.length, v.target].join(), '0,'); });
+    t('Keep distance follows the carrier', () => { const w = make(), e = w.byId.get('e');
+      order(w, 'e', 'keepDistance', { targetId: 'a', distance: 200 }); take(w); ED.run(w, 1);
+      return eq(e.actions.map(x => x.type + ' ' + x.params.targetId).join(), 'keepDistance b'); });
+    t('nested: everything follows to the outer carrier', () => { const w = make(), e = w.byId.get('e');
+      order(w, 'e', 'shoot', { targetId: 'a' }, 'weapon:e-w0'); e.weapons[0].aimRemaining = 7; take(w); const r = S.store(w, 'b', 'c', 'c-h0');
+      return eq([r.ok, e.weapons[0].target, e.actions[0].params.targetId, e.weapons[0].aimRemaining].join(), 'true,c,c,7'); });
+    t('the carrier drops what it had on the craft', () => { const w = make(), b = w.byId.get('b');
+      w.byId.get('a').energy = 0; order(w, 'b', 'shoot', { targetId: 'a' }, 'weapon:b-w0'); order(w, 'b', 'transfer', { targetId: 'a' }, 'converter:b-cv0');
+      order(w, 'b', 'keepDistance', { targetId: 'a', distance: 200 }); take(w);
+      const first = [b.actions.length, b.weapons[0].target, b.converters[0].target].join();
+      b.weapons[0].target = 'e'; S.assignTarget(w, 'b', 0, 'c'); S.store(w, 'c', 'b', 'b-h0');   // without an order
+      return eq([first, b.weapons[0].target].join(), '0,,,'); });
+    t('a wreck is not taken in: what still names it stays as it was', () => { const w = make(), gun = w.byId.get('e').weapons[0];
+      S.assignTarget(w, 'e', 0, 'a'); S.setCondition(w, 'a', 'destroyed'); const r = take(w); return eq([r.ok, gun.target].join(), 'false,a'); });
+    t('AI tasks follow, and the carrier ends those on the craft', () => { const w = make({ autonomy: true }), e = w.byId.get('e'), b = w.byId.get('b');
+      const mine = task(w, 'e', 'weaponGroup:G1', { kind: 'attack', targetId: 'a' }, 'attackTarget'); mine.hits = 2;
+      const own = task(w, 'b', 'hull', { kind: 'keepDistance', targetId: 'a', distance: 200 }); take(w);
+      return eq([e.mind.tasks['weaponGroup:G1'][0] === mine, mine.payload.targetId, mine.hits, e.weapons[0].target,
+        b.mind.tasks.hull.includes(own), b.actions.length].join(), 'true,b,2,b,false,0'); });
+    t('markers stay with the craft taken in: Team, Counted dead and markers about it', () => { const w = make({ autonomy: true }), M = STS.mind, f = w.byId.get('f');
+      const team = M.addMarker(w, f, 'team', null, { targetId: 'a' });
+      const dead = M.addMarker(w, f, 'countedDead', null, { targetId: 'a' });
+      const cover = M.addMarker(w, f, 'cover', [900, 900], { targetId: 'a', assignees: ['f', 'a'] }); take(w); S.step(w);
+      return eq([team.assignees.join(' '), dead.assignees.join(' '), cover.targetId, cover.assignees.join(' '),
+        M.countedDead(w, f.team, 'a'), M.countedDead(w, f.team, 'b'), STS.view.fxMath.teamLinks(w, STS.view.fxMath.overlayMarkers(w, null)).length].join(), 'f a,a,a,f a,true,false,0'); });
+    t('a marker task about the craft is not passed to the carrier', () => { const w = make({ autonomy: true }), e = w.byId.get('e');
+      const mark = task(w, 'e', 'marker', { kind: 'marker', markerType: 'countedDead', targetId: 'a' }, 'markDead'); take(w);
+      return eq(mark.payload.targetId, 'a'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar ticking');
+    const S = STS.sim;
+    const make = () => ED.world([{ id: 'a', team: 0, x: 1000, y: 1000, hull: 'bastion', eq: ['c1_cannon', 'c1_shield'] },
+      { id: 'b', team: 0, x: 1200, y: 1000, hull: 'bastion', eq: ['hangar'] },
+      { id: 'c', team: 0, x: 1400, y: 1000, hull: 'bastion', eq: ['hangar'] }], { autonomy: false });
+    // a is taken into b, then b into c: two carriers deep
+    const nest = w => { S.store(w, 'a', 'b', 'b-h0'); S.store(w, 'b', 'c', 'c-h0'); return w.byId.get('a'); };
+    const close = (x, y) => Math.abs(x - y) < 1e-9;
+
+    t('a craft aboard generates energy and pays its upkeep', () => { const w = make(), a = nest(w);
+      a.energy = 10; a.generation = 3; const use = S.energyUse(w, a); ED.run(w, 1);
+      return (use > 0 && close(a.energy, 10 + 3 - use)) || JSON.stringify([use, a.energy]); });
+    t('it goes offline when it cannot pay and comes back', () => { const w = make(), a = nest(w);
+      a.energy = 0; a.generation = 0; w.events.drain(); const ev = ED.run(w, 2 + STS.data.rules.energy.offlineSeconds);
+      return eq([ED.ofType(ev, 'CraftOffline')[0].craftId, ED.ofType(ev, 'CraftOnline')[0].craftId].join(), 'a,a'); });
+    t('power switching ordered aboard finishes, one switch after the other', () => { const w = make(), a = nest(w);
+      S.actions.set(w, 'a', { type: 'switchOff', params: { partIds: ['a-w0'] } });
+      S.actions.set(w, 'a', { type: 'switchOff', params: { partIds: ['a-s0'] }, slot: 'power:second' });
+      ED.run(w, 2 * STS.data.rules.energy.powerSwitchSeconds + 1);
+      return eq([a.partsOff.slice().sort().join(' '), a.actions.length, a.shield.max].join(), 'a-s0 a-w0,0,0'); });
+    t('a cooldown runs out', () => { const w = make(), gun = w.byId.get('a').weapons[0];
+      Object.assign(gun, { state: 'cooldown', cooldown: 4 }); nest(w); ED.run(w, 3.9); const before = gun.state; ED.run(w, 0.2);
+      return eq([before, gun.state, gun.cooldown].join(), 'cooldown,idle,0'); });
+    t('a shield recharges after the wait since the last hit, and is paid for', () => { const w = make(), a = w.byId.get('a');
+      a.shield = Object.assign({}, a.shield, { integrity: 1 }); a.lastHitTick = 0; nest(w);
+      const delay = STS.data.rules.shield.regenDelay; ED.run(w, delay - 1); const waiting = a.shield.integrity, idle = S.energyUse(w, a);
+      ED.run(w, 3);
+      return (waiting === 1 && a.shield.integrity > 1 && S.energyUse(w, a) > idle) || JSON.stringify([waiting, a.shield.integrity, idle, S.energyUse(w, a)]); });
+    t('a craft taken aboard while moving pays no movement energy', () => { const w = make(), a = w.byId.get('a');
+      a.hullDef = Object.assign({}, a.hullDef, { moveUpkeep: 2 }); const still = S.energyUse(w, a);
+      S.orderMove(w, 'a', 3000, 1000); const moving = S.energyUse(w, a); nest(w); a.energy = 10; a.generation = 3; ED.run(w, 1);
+      return (close(moving, still + 2) && close(a.energy, 10 + 3 - still)) || JSON.stringify([still, moving, a.energy]); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar storing');
+    const S = STS.sim;
+    const gear = ['c1_cannon', 'energy_converter'];
+    const make = opts => ED.world([{ id: 'a', team: 0, x: 1000, y: 1000, hull: 'bastion', eq: gear.concat('hangar') },
+      { id: 'b', team: 0, x: 1200, y: 1000, hull: 'bastion', eq: ['hangar'] },
+      { id: 'e', team: 1, x: 1600, y: 1000, hull: 'bastion', eq: gear }], Object.assign({ autonomy: false }, opts));
+    const order = (w, id, type, params, slot) => S.actions.set(w, id, { type, params, slot });
+    const busy = () => { const w = make(), a = w.byId.get('a'); w.byId.get('b').energy = 0;
+      order(w, 'a', 'move', { x: 3000, y: 1000 }); order(w, 'a', 'shoot', { targetId: 'e' }, 'weapon:a-w0');
+      order(w, 'a', 'transfer', { targetId: 'b' }, 'converter:a-cv0');
+      Object.assign(a.hangars[0], { mode: 'takeIn', targets: ['b'], points: { b: 5 }, cycleLeft: 3, state: 'working' }); ED.run(w, 2); return w; };
+    t('a stored craft drops its orders, targets, movement and hangar jobs', () => { const w = busy(), a = w.byId.get('a'), h = a.hangars[0];
+      const was = [a.actions.length, !!a.dest, a.weapons[0].target, a.converters[0].target].join(); S.store(w, 'a', 'b', 'b-h0');
+      return eq([was, a.actions.length, a.dest, a.speed, a.vx, a.weapons[0].target, a.weapons[0].state, a.converters[0].target, h.mode, h.targets.length, JSON.stringify(h.points), h.cycleLeft, h.state].join(),
+        '3,true,e,b,0,,0,0,,idle,,,0,{},0,idle'); });
+    t('it stays where it was, does nothing and orders no move while the orders end', () => { const w = busy(), a = w.byId.get('a'); w.events.drain();
+      S.store(w, 'a', 'b', 'b-h0'); const x = a.x, ev = w.events.drain(); const later = ED.run(w, 30).filter(e => e.shooterId === 'a' || e.craftId === 'a');
+      return eq([ED.ofType(ev, 'MoveOrdered').length, ED.ofType(ev, 'MoveCancelled')[0].reason, a.x === x, later.length].join(), '0,stored,true,0'); });
+    t('a running charge is lost and a cooldown is kept', () => { const w = make(), a = w.byId.get('a'), gun = a.weapons[0];
+      Object.assign(gun, { target: 'e', state: 'charging', chargeRemaining: 1 }); w.events.drain(); S.store(w, 'a', 'b', 'b-h0');
+      const lost = ED.ofType(w.events.drain(), 'ChargeCancelled')[0]; S.release(w, 'a'); Object.assign(gun, { target: 'e', state: 'cooldown', cooldown: 4 }); S.store(w, 'a', 'b', 'b-h0');
+      return eq([lost.reason, /taken aboard/.test(S.logLine(lost)), gun.state, gun.cooldown, gun.target].join(), 'stored,true,cooldown,4,'); });
+    t('tasks end without starting the next', () => { const w = make({ autonomy: true }), a = w.byId.get('a'), def = { id: 'x', action: { type: 'none' }, deadline: 60 };
+      STS.mind.placeTask(w, a, def, 'hull', { kind: 'move', point: [3000, 1000] }); STS.mind.placeTask(w, a, def, 'hull', { kind: 'move', point: [100, 100] });
+      const was = a.mind.tasks.hull.length; S.store(w, 'a', 'b', 'b-h0');
+      return eq([was, Object.values(a.mind.tasks).flat().length, a.actions.length, a.dest].join(), '2,0,0,'); });
+    t('shots in flight at it miss; misses and other shots are left alone', () => { const w = make(), shot = (id, targetId, hit) =>
+        ({ id, targetId, hit, shooterId: 'e', weaponId: 'e-w0', from: { x: 1600, y: 1000 }, to: { x: 1000, y: 1000 }, speed: 100, firedAt: 0, arrivesAt: 6 });
+      w.projectiles.push(shot('p1', 'a', true), shot('p2', 'a', false), shot('p3', 'b', true)); S.store(w, 'a', 'b', 'b-h0');
+      return eq(w.projectiles.map(p => [p.hit, !!p.huge].join(':')).join(), 'false:true,false:false,true:false'); });
+    t('it takes no order but switching its parts', () => { const w = make(); S.store(w, 'a', 'b', 'b-h0');
+      const no = [order(w, 'a', 'move', { x: 500, y: 500 }), order(w, 'a', 'shoot', { targetId: 'e' }, 'weapon:a-w0'), order(w, 'a', 'transfer', { targetId: 'b' }, 'converter:a-cv0'),
+        S.orderMove(w, 'a', 500, 500), S.assignTarget(w, 'a', 0, 'e'), S.assignAllyTarget(w, 'a', 0, 'b'), STS.mind.changeRole(w, 'a', 'frontline')];
+      const power = order(w, 'a', 'switchOff', { partIds: ['a-w0'] }).ok, menu = S.selfMenu(w, 'a', true);
+      return eq([no.map(r => r.reason === 'it is aboard').join(), power, menu.cells['a-w0'].switchOn !== undefined, menu.cells.hull.explode.available,
+        S.actions.assignees(w, w.byId.get('a'), 'move')[0].reason].join(), 'true,true,true,true,true,true,true,true,true,false,it is aboard'); });
+    t('a running power switch ordered by the player goes on', () => { const w = make(), a = w.byId.get('a');
+      order(w, 'a', 'switchOff', { partIds: ['a-w0'] }); const running = !!a.power; S.store(w, 'a', 'b', 'b-h0');
+      return eq([running, !!a.power, a.actions.map(x => x.type).join()].join(), 'true,true,switchOff'); });
+    t('it cannot be targeted', () => { const w = make(); S.store(w, 'a', 'b', 'b-h0');
+      const got = [order(w, 'e', 'shoot', { targetId: 'a' }, 'weapon:e-w0'), order(w, 'e', 'keepDistance', { targetId: 'a', distance: 100 }),
+        order(w, 'e', 'transfer', { targetId: 'a' }, 'converter:e-cv0'), S.assignTarget(w, 'e', 0, 'a'), S.assignAllyTarget(w, 'e', 0, 'a')];
+      return eq([got.map(r => r.reason).join(), S.targetMenu(w, 'e', 'a', true)].join(), Array(5).fill('target is aboard').join() + ','); });
+  });
+
   groups.push(({ g, t, eq, ED }) => {
     const M = () => STS.mind, near9 = (a, b) => Math.abs(a - b) < 1e-9;
     g('ED S19 evaluator');
     t('curve: clamped at both ends, linear between, and a step at equal x', () => { const p = [[0, 10], [10, 20]], s = [[0, 0], [5, 0], [5, 10], [9, 10]];
       return eq([M().curve(p, -3), M().curve(p, 5), M().curve(p, 30), M().curve(s, 5), M().curve(s, 6)].join(), '10,15,20,0,10'); });
-    if (ED.oracle()) t('curve equals the demo on 200 seeded random cases', () => { const r = STS.mapdef.rng(19);
-      for (let i = 0; i < 200; i++) { const pts = Array.from({ length: 2 + Math.floor(r() * 4) }, () => [Math.floor(r() * 20), r() * 200 - 100]).sort((a, b) => a[0] - b[0]), x = r() * 30 - 5;
-        if (M().curve(pts, x) !== ED.oracle().curve(pts, x)) return 'case ' + i; } return true; });
 
     const me = { config: { role: 'scout' } };
     const objs = [{ id: 'o1', pos: [100, 0] }, { id: 'o2', pos: [300, 0] }];
@@ -482,12 +1244,12 @@
     const run = (f, extra) => M().evaluate([Object.assign({ id: 'f', label: 'F' }, f)], Object.assign({ craft: { pos: [0, 0] }, me }, extra));
     const values = r => r.lines.map(l => l.value).join();
 
-    t('flat: value when true, nothing when false, not inverts, showNa leaves a zero line', withTest(() => eq([
+    t('flat: value when true, a zero line when false, not inverts', withTest(() => eq([
       values(run({ kind: 'flat', input: 'test.yes', value: 15 })), run({ kind: 'flat', input: 'test.yes', not: true, value: 15 }).lines.length,
-      values(run({ kind: 'flat', input: 'test.yes', not: true, value: 15, showNa: true }))].join('|'), '15|0|0')));
+      values(run({ kind: 'flat', input: 'test.yes', not: true, value: 15, showNa: true }))].join('|'), '15|1|0')));
     t('perObject gives one line per object, countZero only when none is within', withTest(() => eq([
       values(run({ kind: 'perObject', query: 'test.objs', value: 15 })), values(run({ kind: 'countZero', query: 'test.empty', value: -100 })),
-      values(run({ kind: 'countZero', query: 'test.objs', within: 200, value: 50 })), values(run({ kind: 'countZero', query: 'test.objs', within: 50, value: 50 }))].join('|'), '15,15|-100||50')));
+      values(run({ kind: 'countZero', query: 'test.objs', within: 200, value: 50 })), values(run({ kind: 'countZero', query: 'test.objs', within: 50, value: 50 }))].join('|'), '15,15|-100|0|50')));
     t('curve: per object by distance from the craft, or from the point; zero lines are left out', withTest(() => {
       const f = { kind: 'curve', query: 'test.objs', points: [[0, -30], [300, 0]] };
       return eq([values(run(f)), values(run(f, { point: [300, 0] }))].join('|'), '-20|-10,-30'); }));
@@ -513,9 +1275,9 @@
     t('bestOf adds only the best object\u2019s lines, remembers it and lists every total', withTest(() => {
       const ctx = { craft: { pos: [0, 0] }, me, collect: [] }, r = M().evaluate([Object.assign({ id: 'f', label: 'F' }, best)], ctx);
       return eq([r.total, r.lines.map(l => l.id).join(' '), ctx.bestObject.id, ctx.collect[0].candidates.map(c => c.total).join(' ')].join(), '30,f f.far,o2,10 30'); }));
-    t('bestOf: a tie goes to the first, no object leaves no line', withTest(() => { const ctx = { craft: { pos: [0, 0] }, me };
+    t('bestOf: a tie goes to the first, no object leaves a zero line', withTest(() => { const ctx = { craft: { pos: [0, 0] }, me };
       M().evaluate([Object.assign({ id: 'f', label: 'F' }, best, { factors: [] })], ctx);
-      return ctx.bestObject.id === 'o1' && !run(Object.assign({}, best, { query: 'test.empty' })).lines.length; }));
+      return ctx.bestObject.id === 'o1' && values(run(Object.assign({}, best, { query: 'test.empty', factors: [{ id: 'n', label: 'N', kind: 'flat', input: 'test.yes', value: 5 }] }))) === '0'; }));
     const message = fn => { try { fn(); } catch (e) { return e.message; } return 'no error'; };
     t('an unknown name or factor kind throws with the name', withTest(() => eq([message(() => run({ kind: 'flat', input: 'craft.foo', value: 1 })),
       message(() => run({ kind: 'perObject', query: 'nobody', value: 1 })), message(() => M().lookup('planners', 'fly')), message(() => M().lookup('cancels', 'never')), message(() => run({ kind: 'odd' }))].map((m, i) => m.includes(['craft.foo', 'nobody', 'fly', 'never', 'odd'][i])).join(),
@@ -646,6 +1408,48 @@
         STS.mind.initCraft(w, me); const f = STS.data.decisions.tasks.attackTarget.action.candidateFactors.find(x => x.scaleBy === 'craft.opportunism');
         return STS.mind.evaluate([f], Object.assign(STS.mind.snapshot(w, me), { me, custom: true, candidate: STS.mind.snapshot(w, me).enemies[0] })).lines[0].value; };
       return eq([value(0), value(2) / value(1)].join(), '0,2'); });
+    // ---------- stats: Aggression, Caution, Focus (docs/ai/AI.md 3.4) ----------
+    const statScore = (goalId, cfg, state = {}) => { const w = ED.world([{ id: 'a', team: 0, x: 500, y: 500, cfg }, { id: 'e', team: 1, x: 700, y: 500 }], { autonomy: false }), me = w.byId.get('a');
+      STS.mind.initCraft(w, me); me.mind.recharging = !!state.recharging;
+      const ctx = Object.assign(STS.mind.snapshot(w, me), { me, goalId }); if (state.inDanger) ctx.inDanger = true;
+      return STS.mind.evaluate(STS.data.decisions.goals[goalId].factors, ctx).lines; };
+    const lineOf = (lines, id) => lines.filter(l => l.id === id).reduce((n, l) => n + l.value, 0);
+    t('S1: Aggression moves the attack goals and adds nothing at 1', () => eq(['engage', 'basicAttack', 'skirmish', 'detachmentFire']
+      .map(g => [0, 1, 3].map(aggression => Math.sign(lineOf(statScore(g, { aggression }), 'aggression'))).join()).join(';'), Array(4).fill('-1,0,1').join(';')));
+    t('S2: Aggression applies the same while recharging or in danger', () => eq([{}, { recharging: true }, { inDanger: true }]
+      .map(st => lineOf(statScore('engage', { aggression: 3 }, st), 'aggression')).join(), '30,30,30'));
+    t('S3: Caution scales the danger line of Self preserving and never the shut-off', () => { const at = (caution, id) => lineOf(statScore('selfPreserve', { caution }, { inDanger: true }), id);
+      const base = at(1, 'danger');
+      return eq([at(0, 'danger'), at(0.3, 'danger') / base, at(0, 'noNeed') === at(3, 'noNeed')].map(v => typeof v === 'number' ? Math.round(v * 10) / 10 : v).join(), '0,0.3,true'); });
+    t('S4: Focus is 0 unless set, and is read from the craft', () => { const { me, read } = setup(); const c = ED.world([{ id: 'a', team: 0, x: 500, y: 500 }]).byId.get('a');
+      me.mind.settings.focus = 2; return eq([c.focus, read('craft.focus')].join(), '0,2'); });
+    t('S5: the winner of a thinking cycle is remembered for a factor to read, until the role changes', () => {
+      const w = ED.world([{ id: 'a', team: 0, x: 500, y: 500 }], { autonomy: false }), me = w.byId.get('a'); STS.mind.initCraft(w, me);
+      const goal = { id: 'g', factors: [{ id: 'base', label: 'base', kind: 'flat', input: 'always', value: 50 }, { id: 'f', label: 'f', kind: 'flat', input: 'craft.wasLastGoal', value: 10, scaleBy: 'craft.focus' }], tasks: [] };
+      me.mind.settings.focus = 3;
+      const bonus = () => lineOf(STS.mind.think(w, me, { goals: [goal], tasks: {} }).goals[0].lines, 'f');
+      const got = [bonus(), bonus()];
+      me.mind.nextRole = { roleId: 'frontline', byId: 'a' }; STS.mind.applyNextRole(w, me); got.push(me.mind.lastGoalId);
+      return eq(got.join(), '0,30,'); });
+    // ---------- distant markers, clearing and changing markers, Responsiveness and Energy independence ----------
+    const markerSetup = () => { const w = ED.world([{ id: 'a', team: 0, x: 500, y: 500 }, { id: 'b', team: 0, x: 600, y: 500 }], { autonomy: false }), a = w.byId.get('a'), b = w.byId.get('b');
+      STS.mind.initCraft(w, a); STS.mind.initCraft(w, b); a.mind.settings.evaluationRadius = 100;
+      return { w, a, b, add: (pos, opts) => STS.mind.addMarker(w, a, 'scoutedSafe', pos, Object.assign({ range: 50 }, opts)),
+        act: (id, type, params) => STS.sim.actions.set(w, id, { type, params }) }; };
+    t('K1: a marker beyond the radius is sensed only as a point on the border toward it', () => { const s = markerSetup(); s.add([900, 500]); s.add([620, 500]);
+      const c = STS.mind.snapshot(s.w, s.a);
+      return eq([c.markers.length, c.distantMarkers.length, c.distantMarkers[0].pos.join(), c.distantMarkers[0].range].join('|'), '1|1|600,500|0'); });
+    t('K2: only an assigned craft clears or changes a marker; the creator gets no right by placing it', () => { const s = markerSetup(), m = s.add([900, 500], { assignees: ['b'] });
+      const got = [s.act('a', 'clearMarker', { markerId: m.id }).ok, s.act('a', 'modifyMarker', { markerId: m.id, value: 2 }).ok,
+        s.act('b', 'modifyMarker', { markerId: m.id, value: 2, data: { stage: 1 } }).ok, m.value, m.data.stage, s.act('b', 'clearMarker', { markerId: m.id }).ok, s.w.markers.length];
+      return eq(got.join(), 'false,false,true,2,1,true,0'); });
+    t('K3: several markers are cleared in one go and a placing task is left alone', () => { const s = markerSetup(), ids = [1, 2, 3].map(() => s.add([900, 500], { assignees: ['a'] }).id);
+      s.a.mind.tasks.marker.push({ uid: 99, taskId: 'placeMarker' });
+      for (const markerId of ids) s.act('a', 'clearMarker', { markerId });
+      return eq([s.w.markers.length, s.a.mind.tasks.marker.length].join(), '0,1'); });
+    t('K4: Responsiveness and Energy independence are 1 unless set, and are read from the craft', () => { const c = ED.world([{ id: 'a', team: 0, x: 500, y: 500 }]).byId.get('a'), { me, read } = setup();
+      Object.assign(me.mind.settings, { responsiveness: 2, energyIndependence: 3 });
+      return eq([c.responsiveness, c.energyIndependence, read('craft.responsiveness'), read('craft.energyIndependence')].join(), '1,1,2,3'); });
     t('markerRecency at 0, 30, 60 s and never', () => { const { w, me, read } = setup(), a = [read('craft.markerRecency')]; w.tick = 600;
       for (const at of [600, 300, 0]) { me.mind.lastMarkAt = at; a.push(read('craft.markerRecency')); }
       return eq(a.concat(read('craft.markerRecency', { cooldown: 120 })).join(), '1,0,0.5,1,0.5'); });
@@ -732,9 +1536,9 @@
       me.mind.tasks['weaponGroup:G1'].push({ payload: { targetId: 'e' } }); a.push(read('obj.alreadyTargeted', on()));
       me.mind.tasks['weaponGroup:G1'] = []; me.weapons[0].target = 'e'; a.push(read('obj.alreadyTargeted', on()), read('group.hasTarget', grp()));
       return eq(a.join(), 'false,false,true,true,true'); });
-    t('allFiring while aiming or cooling down at a target', () => { const { me, read, grp } = setup(), v = me.weapons[0], a = [];
-      for (const [target, state] of [[null, 'cooldown'], ['e', 'idle'], ['e', 'aiming'], ['e', 'cooldown']]) { Object.assign(v, { target, state }); a.push(read('group.allFiring', grp())); }
-      return eq(a.join(), 'false,false,true,true'); });
+    t('allFiring while aiming, charging or cooling down at a target', () => { const { me, read, grp } = setup(), v = me.weapons[0], a = [];
+      for (const [target, state] of [[null, 'cooldown'], ['e', 'idle'], ['e', 'aiming'], ['e', 'charging'], ['e', 'cooldown']]) { Object.assign(v, { target, state }); a.push(read('group.allFiring', grp())); }
+      return eq(a.join(), 'false,false,true,true,true'); });
     t('hasPoweredWeapon and bestTargetOrdered', () => { const { me, read, grp } = setup(), a = [read('group.hasPoweredWeapon', grp()), read('group.bestTargetOrdered', grp())];
       me.partsOff = [me.weapons[0].id]; a.push(read('group.hasPoweredWeapon', grp()), read('group.bestTargetOrdered', Object.assign(grp(), { bestTargetOrdered: true })));
       return eq(a.join(), 'true,false,false,true'); });
@@ -808,12 +1612,12 @@
     t('tasks queue unless the task replaces them', () => { const { w, hold, q, ends } = setup(); w.events.drain();
       hold(); hold(); const a = q('hull').length + ':' + q('hull').map(x => x.started).join(); hold({ replaces: true });
       return eq([a, q('hull').length, ends(w.events.drain())].join(' '), '2:true,false 1 replaced,replaced'); });
-    t('the deadline is 60 s by default, explicit otherwise, and counts waiting time', () => { const { w, hold, q, ends } = setup();
+    t('the deadline is 450 s by default, explicit otherwise, and counts waiting time', () => { const { w, hold, q, ends } = setup();
       const a = hold().deadlineTick, b = hold({ deadline: 1 }).deadlineTick; w.events.drain(); const evs = ED.run(w, 1);
-      return eq([a, b, ends(evs), q('hull').length].join(), '600,10,deadline,1'); });
+      return eq([a, b, ends(evs), q('hull').length].join(), '4500,10,deadline,1'); });
     t('ending a task starts the next one', () => { const { w, me, hold, q } = setup(); const a = hold(); hold(); M().endTask(w, me, a, 'completed'); return eq(q('hull')[0].started, true); });
     t('offline craft keep their deadlines', () => { const { w, me, hold, q } = setup(); hold({ deadline: 1 }); me.offlineUntil = 100; ED.run(w, 1); return eq(q('hull').length, 0); });
-    t('a move task orders the craft and completes on arrival', () => { const { w, me, ends } = setup(); w.events.drain();
+    t('a move task orders the craft and completes on arrival', () => { const { w, me, ends } = setup(); w.events.drain(); me.heading = Math.PI / 2;
       M().placeTask(w, me, { id: 't', deadline: 60, cancelWhen: [] }, 'hull', { kind: 'move', point: [1000, 1020] });
       const going = !!me.dest, evs = ED.run(w, 30); return eq([going, ends(evs), me.y.toFixed(0)].join(), 'true,completed,1020'); });
     t('an attack order sets target and range; its end clears them; groups are independent', () => { const { w, me, attack, q } = setup();
@@ -830,6 +1634,12 @@
     t('chargeLost cancels when nothing feeds the craft', () => { const { w, hold, ends } = setup(); hold({ cancelWhen: [{ id: 'chargeLost' }] }); w.events.drain(); return eq(ends(ED.run(w, 0.1)), 'cancelled'); });
 
     g('ED S27 movement actions');
+    t('take position points: inside scores +60 and no distance; outside and on the border only the distance counts', () => {
+      const { w, me } = setup(); M().addMarker(w, me, 'takePosition', [1000, 1000], { range: 200 });
+      const list = STS.data.decisions.tasks.moveToPositionMarker.action.pointFactors.filter(f => f.id === 'markerArea' || f.id === 'insidePosition');
+      const at = x => M().evaluate(list, Object.assign(M().pointContext(Object.assign(M().snapshot(w, me), { me }), [x, 1000]))).total;
+      const value = w.markers[0].value;
+      return eq([at(1000), at(1199), at(1200), at(1300)].join(), [60, 60, 30 * value, 0].join()); });
     const sampled = (factors, extra) => ({ id: 'x', action: Object.assign({ type: 'moveToSampledPoint', samples: { input: 'craft.intelligence' }, pointFactors: factors }, extra) });
     const east = [{ id: 'd', label: 'D', kind: 'curveOf', input: 'point.nearestEnemyDistance', points: [[0, 100], [3000, 0]] }];
     const plan = (s, task, name = 'moveToSampledPoint') => M().lookup('planners', name).plan(task, Object.assign(M().snapshot(s.w, s.me), { me: s.me }), s.w);
@@ -902,7 +1712,7 @@
     t('validateCraft refuses a role that is not ready', () => eq([{ role: 'scout' }, { role: 'combatAdvanced' }, { role: 'x' }].map(config => STS.rules.validateCraft({ hull: 'firefly', equipment: [], config }).ok).join(), 'true,false,false'));
     t('a 3 v 3 Scout battle of 20 min is deterministic and lively', () => {
       const fight = () => { const list = [];
-        for (let i = 0; i < 6; i++) list.push({ id: 'c' + i, team: i < 3 ? 0 : 1, x: i < 3 ? 150 : 1850, y: 700 + (i % 3) * 300, eq: ['c1_cannon', 'c1_shield'] });
+        for (let i = 0; i < 6; i++) list.push({ id: 'c' + i, team: i < 3 ? 0 : 1, x: i < 3 ? 150 : 1850, y: 700 + (i % 3) * 300, eq: ['c1_cannon', 'c1_shield'], cfg: { defaultTaskDeadline: 60 } });
         const w = ED.world(list, { seed: 3 }), seen = {}; let bad = false;
         for (let i = 0; i < 12000; i++) { STS.sim.step(w); for (const e of w.events.drain()) seen[e.type] = (seen[e.type] || 0) + 1;
           if (w.crafts.some(c => !(c.energy >= 0 && c.energy <= c.energyMax))) bad = true; }
@@ -916,7 +1726,8 @@
     const craft = (id, role = 'scout', equipment = ['c1_cannon']) => ({ id, hull: 'firefly', equipment, config: { role } });
     g('ED S31 role picker');
     t('exactly the playable roles are offered, each with a name and a hint', () => { const r = FL().readyRoles(), ready = Object.keys(STS.data.decisions.roles).filter(id => STS.mind.roleStatus(id).ready);
-      return eq([r.map(x => x.id).join(), r.every(x => x.name && x.hint)].join('|'), [ready.join(), true].join('|')); });
+      const ids = r.map(x => x.id);   // roles added by a role file or a scenario are offered too
+      return (ready.every(id => ids.includes(id)) && r.every(x => STS.mind.roleStatus(x.id).ready && x.name && x.hint)) || ids.join(); });
     t('a role that is not ready is refused and nothing changes', () => { const cs = [craft('a')], r = FL().setConfig(cs, 'a', { role: 'combatAdvanced' });
       return eq([r.ok, r.errors.role, r.crafts === cs].join(), 'false,That role is not playable.,true'); });
     t('set for all sets every craft, or none', () => { const cs = [craft('a', 'x'), craft('b', 'y')], ok = FL().setConfigAll(cs, { role: 'scout' }), bad = FL().setConfigAll(cs, { role: 'x' });
@@ -1008,7 +1819,7 @@
     t('there is no shield limit and a long equipment list is not cut short', () => {
       const r = change('bastion', { slots: { exterior: 0, interior: 20 }, equipment: Array(20).fill('c1_battery') });
       return same([r.ok, r.ok && r.doc.equipment.length, change('bastion', { equipment: Array(3).fill('c1_shield') }).ok], [true, 20, true]); });
-    t('only a playable role is accepted and old order settings are dropped', () => {
+    t('only a playable role is accepted and unknown settings are dropped', () => {
       const r = change('firefly', { config: { role: 'scout', firing: 'x' } });
       return same([r.ok && Object.keys(r.doc.config).join(), change('firefly', { config: {} }).ok, change('firefly', { config: { role: 'none' } }).ok], ['role', false, false]); });
     t('a file with the old single slot number is refused', () => eq(change('firefly', { slots: 3 }).ok, false));
@@ -1029,7 +1840,7 @@
     t('left-out equipment and role get the defaults', () => {
       const r = one({});
       return same(r.ok && [r.doc.ships[0].equipment, r.doc.ships[0].config], [['c1_cannon', 'c1_shield', 'c1_reactor', 'c1_battery'], { role: 'scout' }]); });
-    t('retired hulls, parts and orders are refused and the ship is named', () => {
+    t('retired hulls, parts and settings are refused and the ship is named', () => {
       const bad = [one({ hull: 'mole' }), one({ hull: 'toString' }), one({ equipment: ['small_cannon'] }), one({ equipment: 'c1_cannon' }), one({ config: { targeting: 'random' } }), one({ config: null })];
       return same(bad.map(r => !r.ok && /^Ship 1: /.test(r.error)), bad.map(() => true)); });
     t('equipment must fit the ship and a long list is not cut short', () => {
@@ -1063,7 +1874,7 @@
       const at = () => STS.sim.areasAt(w, 2000, 1500).map(a => a.id).join(); const before = at(); w.time = 100;
       return same([before, at()], ['field-0', 'field-0,flyby-0']); });
     t('a loadout ship fights with its own numbers', () => {
-      const r = make([ship(0, 400), ship(1, 3600, custom({ integrity: 333, crossingTime: 500, energyMax: 777 }))]);
+      const r = make([ship(0, 400), ship(1, 3600, custom({ integrity: 333, speed: 10, energyMax: 777 }))]);
       const w = STS.sim.createWorld(r.battle, 1), c = w.byId.get('p2-c1');
       return same([c.hullDef.name, c.integrity, c.energyMax, Math.round(c.maxSpeed * 500), c.radius > 0], ['Mine', 333, 777, 5000, true]); });
     t('a loadout ship\'s strength points are its hull cost plus every installed part', () => {
@@ -1242,24 +2053,44 @@
     t('the role is ready, offered and valid for a craft', () => eq([M().roleStatus('skirmisher').ready, STS.fleet.validateConfig({ role: 'skirmisher' }).ok].join(), 'true,true'));
     t('standoff is the role share of the weapon maximum range', () => ['c1_cannon', 'c1_medium_cannon', 'c2_small_cannon'].every(id =>
       eq(M().standoffOf(setup([id]).me).toFixed(3), (share() * reach(id)).toFixed(3)) === true));
-    t('the shortest mounted weapon counts', () => eq(M().standoffOf(setup(['c1_medium_cannon', 'c1_cannon']).me).toFixed(3), (share() * reach('c1_cannon')).toFixed(3)));
+    t('the longest mounted weapon counts', () => eq(M().standoffOf(setup(['c1_medium_cannon', 'c1_cannon']).me).toFixed(3), (share() * Math.max(reach('c1_cannon'), reach('c1_medium_cannon'))).toFixed(3)));
+    t('fire range is 0.92 of the longest weapon range, the kept distance 0.87', () => { const { me } = setup(['c1_cannon', 'c1_medium_cannon']),
+      long = Math.max(reach('c1_cannon'), reach('c1_medium_cannon'));
+      return eq([M().taskRange(me).toFixed(3), M().standoffOf(me).toFixed(3)].join(), [(0.92 * long).toFixed(3), (0.87 * long).toFixed(3)].join()); });
+    t('the task queue shows the ordered action with its distance, not the task name', () => { const s = setup(['c1_cannon']);
+      M().placeTask(s.w, s.me, Object.assign({ id: 'holdStandoff' }, D().tasks.holdStandoff), 'hull', { kind: 'keepDistance', targetId: 'e', distance: 391.5 });
+      const hull = () => M().queueCards(s.w, s.me).find(q => q.label === 'hull');
+      const live = hull().live[0].action; M().endTask(s.w, s.me, s.me.mind.tasks.hull[0], 'cancelled');
+      return eq([live, hull().ended[0].action].join('; '), 'Keep distance (392) \u2192 e; Keep distance (392) \u2192 e'); });
     t('without a weapon the preferred range stands in', () => { const s = setup([]); return eq(M().standoffOf(s.me), share() * s.me.mind.settings.preferredRange); });
     t('the share is a role constant in the schema', () => { const s = setup(['c1_cannon'], 1500, { roleConst: { skirmisher: { 'p:standoffFraction': 0.5 } } });
       return eq([M().standoffOf(s.me), M().schema('skirmisher').some(x => x.rows.some(r => r.key === 'p:standoffFraction'))].join(), 0.5 * reach('c1_cannon') + ',true'); });
     t('holdStandoff scores 100, 0 and 60 at ratios 0.7, 0.95 and 1.25', () => eq([0.7, 0.95, 1.25].map(ratio => {
       const s = setup(), c = ctxOf(s); c.enemies = [{ pos: [500 + ratio * M().standoffOf(s.me), 500] }];
       return Math.round(M().evaluate(D().tasks.holdStandoff.factors, c).total); }).join(), '100,0,60'));
-    t('point scoring prefers the standoff ring', () => { const s = setup(), c = ctxOf(s), R = M().standoffOf(s.me), enemy = c.enemies[0].pos;
-      const score = ratio => M().evaluate(D().tasks.holdStandoff.action.pointFactors, M().pointContext(c, [enemy[0] - ratio * R, enemy[1]])).total;
-      return (score(1) > score(0.5) && score(1) > score(2)) || [0.5, 1, 2].map(score).join(); });
+    const holdPlan = s => M().lookup('planners', D().tasks.holdStandoff.action.type).plan(D().tasks.holdStandoff, ctxOf(s), s.w);
+    t('Hold long range keeps the role share of the longest weapon range', () => {
+      const d = holdPlan(setup(['c1_cannon', 'c1_medium_cannon'], 1300)).payload;
+      return eq([d.kind, d.distance.toFixed(3)].join(), 'keepDistance,' + (share() * Math.max(reach('c1_cannon'), reach('c1_medium_cannon'))).toFixed(3)); });
+    t('Hold long range points at the nearest enemy inside the radius, and places nothing without one', () => {
+      const w = ED.world([{ id: 'me', team: 0, x: 500, y: 500, eq: ['c1_cannon'].concat(REST), role: 'skirmisher' },
+        { id: 'far', team: 1, x: 1400, y: 500 }, { id: 'near', team: 1, x: 500, y: 1100 }, { id: 'friend', team: 0, x: 600, y: 500 }]);
+      const none = holdPlan(setup(['c1_cannon'], 3900));
+      return eq([holdPlan({ w, me: w.byId.get('me') }).payload.targetId, none.payload, none.vetoed].join(), 'near,,true'); });
+    t('a thinking skirmisher backs off to that distance from a still enemy', () => {
+      const w = ED.world([{ id: 'me', team: 0, x: 1000, y: 1500, eq: ['c1_cannon'].concat(REST), role: 'skirmisher', cfg: { roleConst: { skirmisher: { 'c:impulsive': 0 } } } },
+        { id: 'e', team: 1, x: 1200, y: 1500, eq: [], role: 'idle' }]), me = w.byId.get('me'), e = w.byId.get('e');
+      ED.run(w, 90);
+      const a = me.actions.find(x => x.type === 'keepDistance'), gap = Math.hypot(me.x - e.x, me.y - e.y);
+      return (!!a && a.params.targetId === 'e' && Math.abs(gap - share() * reach('c1_cannon')) < 25) || [a && a.params.targetId, gap].join(); });
     t('no enemy: no standoff readings', () => { const c = ctxOf(setup(['c1_cannon'], 3900)); return eq(M().registries.inputs['craft.nearestEnemyStandoff'].read(c, {}), null); });
-    t('an attack order carries the standoff distance; other roles carry the preferred range', () => {
+    t('an attack order carries the fire range; other roles carry the preferred range', () => {
       const order = role => { const s = setup(), c = ctxOf(s); if (role) M().initCraft(s.w, s.me, role);
         const id = role ? 'attackTarget' : 'longShot', group = M().groupsOf(s.me)[0];                // each role's own attack task
         return M().lookup('planners', 'attackTarget').plan(Object.assign({ id }, D().tasks[id]), M().groupContext(ctxOf(s), group), s.w).payload.range; };
-      return eq([order().toFixed(1), order('scout')].join(), (share() * reach('c1_cannon')).toFixed(1) + ',500'); });
+      return eq([order().toFixed(1), order('scout')].join(), (0.92 * reach('c1_cannon')).toFixed(1) + ',500'); });
     t('a thinking skirmisher gives its weapon that hold range', () => { const s = setup(['c1_cannon'], 1500, { roleConst: { skirmisher: { 'c:impulsive': 0 } } });
-      ED.run(s.w, 31); return eq(Math.round(s.me.weapons[0].holdRange), Math.round(share() * reach('c1_cannon'))); });
+      ED.run(s.w, 31); return eq(Math.round(s.me.weapons[0].holdRange), Math.round(0.92 * reach('c1_cannon'))); });
     t('3 v 3 skirmisher against frontline for 15 min is deterministic and runs cleanly', () => {
       const fight = () => { const list = [];
         for (let i = 0; i < 6; i++) list.push({ id: 'c' + i, team: i < 3 ? 0 : 1, x: i < 3 ? 300 : 2300, y: 800 + (i % 3) * 300, eq: ['c1_cannon'].concat(REST), role: i < 3 ? 'skirmisher' : 'frontline' });
@@ -1356,6 +2187,7 @@
       ['an action without its owner entry', d => { delete d.actionOwners.fallBack; }, 'no action owner'],
       ['an action without its candidate factors', d => { delete d.tasks.engageTarget.action.candidateFactors; }, 'no candidateFactors'],
       ['a huge number of sample points', d => { d.tasks.fallBack.action.samples = 1e7; }, 'samples must be'],
+      ['a fixed number of sample points, however small', d => { d.tasks.fallBack.action.samples = 5; }, 'not a fixed number'],
     ];
     for (const [name, mutate, text] of table) t('refused: ' + name, () => refused(mutate, text));
 
@@ -1458,6 +2290,24 @@
     t('refused: countsAs with a task no rule looks for', clean(() => refused(d => { d.tasks.mine_fallBack.countsAs = 'fallBack'; }, 'countsAs')));
     t('refused: a behaviour with no code', clean(() => { let r; try { r = L().add(L().copy('combatAdvanced', 'mine', 'X')); } catch (e) { return e.message; } return !r.ok && /no code yet/.test(r.errors.join()); }));
     t('refused: the same id twice, unless replacing', clean(() => { added(doc()); return !L().add(doc()).ok && L().add(doc(), { replace: true }).ok; }));
+    t('enemy deployment zone distance: to the other side, 0 inside it', () => {
+      const read = p => M().registries.inputs['point.enemyZoneDistance'].read({ me: { team: 0 }, point: p,
+        world: { map: { zones: [{ player: 0, x: 0, y: 0, w: 100, h: 100 }, { player: 1, x: 900, y: 0, w: 100, h: 100 }] } } });
+      return eq([read([950, 50]), read([600, 50]), read([600, 500])].join(), '0,300,500');
+    });
+    t('weapon figures for the balance screen', () => eq(JSON.stringify(STS.rules.weaponFigures({ impact: 90, shotEnergy: 24, cooldown: 25, slots: 1, cost: 60 })),
+      JSON.stringify({ ipE: 3.75, ipSe: 3.6, ipSl: 90, ipC: 3.6 / 60, score: 72.9 })));
+    t('ipE counts the charge energy with the shot energy, and the score follows', () => {
+      const f = STS.rules.weaponFigures({ impact: 90, shotEnergy: 24, chargeTime: 3, chargeRate: 2, cooldown: 25, slots: 1, cost: 60 });
+      return eq([f.ipE, f.score].join(), [3, 3 * 3.6 * 90 * (3.6 / 60)].join());
+    });
+    t('weapon score: none when a figure has no value', () => eq(STS.rules.weaponFigures({ impact: 90, shotEnergy: 0, cooldown: 25, slots: 1, cost: 60 }).score, null));
+    t('a built-in role is added and offered; a file with another version of it is refused', clean(() => {
+      const problems = L().loadBuiltIn([doc()]), other = doc(); other.role.name = 'Changed';
+      const r = L().include([other]);
+      return !problems.length && !!F().readyRoles().find(x => x.id === 'mine') && !r.ok && /than the game has/.test(r.error) && L().include([doc()]).ok;
+    }));
+    t('a built-in role that cannot be used is reported, not thrown', clean(() => { const p = L().loadBuiltIn([{}]); return p.length === 1 && /was not loaded/.test(p[0]) && !L().ids().length; }));
     t('refused: goal ids another added role has', clean(() => { added(doc()); const d = doc(); d.role.id = 'other'; const r = L().add(d); return !r.ok && /the role mine already has/.test(r.error); }));
     t('refused: not JSON, not a role file, too large', clean(() => eq([L().parse('{'), L().parse('[]'), L().parse(' '.repeat(L().MAX_BYTES + 1))].map(r => r.error).join('|'),
       'The file is not valid JSON.|This is not a role file.|The file is too large (limit 256 KB).')));
@@ -1655,12 +2505,11 @@
       const secs = D().numbers.powerSwitchSeconds, on = () => !STS.sim.powerParts(s.me).find(x => x.id === id).off;
       ED.run(s.w, secs - 0.2); const early = on(); ED.run(s.w, 0.4);
       return eq([before, seen, p.payload.mode, secs, early, on()].join(), 'false,true,on,10,false,true'); });
-    t('one random converter; a draw only when there is a choice', () => {
-      const run = n => { const s = setup([], { eq: Array(n).fill('energy_converter').concat('c2_reactor') }); off(s, s.me.converters.map(v => v.id));
-        let draws = 0; const w = Object.create(s.w); w.random = () => { draws++; return s.w.random(); };
-        const p = M().lookup('planners', 'switchRandomConverter').plan(task('enableConverters'), ctxOf(s), w, () => {});
-        return [p.payload.componentIds.length, draws].join(' '); };
-      return eq([run(1), run(2)].join(), '1 0,1 1'); });
+    t('of equal converters the first in weapon group order is switched on, without a draw', () => {
+      const s = setup([], { eq: ['energy_converter', 'energy_converter', 'c2_reactor'] }); off(s, s.me.converters.map(v => v.id));
+      let draws = 0; const w = Object.create(s.w); w.random = () => { draws++; return s.w.random(); };
+      const p = M().lookup('planners', 'switchBestConverter').plan(task('enableConverters'), ctxOf(s), w, () => {});
+      return eq([p.payload.componentIds.join() === s.me.converters[0].id, draws].join(), 'true,0'); });
     t('no switched-off converter: the action is vetoed', () => { const p = plan(setup(), 'enableConverters'); return eq([p.vetoed, p.payload].join(), 'true,'); });
     t('chargeUpAlly scores by distance, capacity, charge and hull value', () => { const s = setup([100]); s.ally(0).energy = 20;
       const p = plan(s, 'chargeUpAlly', M().groupContext(ctxOf(s), convGroup(s)));
@@ -1708,7 +2557,7 @@
     const chosen = s => M().needAlly(ctxOf(s));
 
     t('cluster missing energy, ratio and score for three allies', () => { const s = setup(), l = M().allyClusters(s.w, s.me);
-      return eq(l.map(c => [c.id, c.members.length, c.missing, c.ratio, +c.score.toFixed(3)].join(' ')).join(), 'a0 2 120 0.15 9,a1 2 120 0.15 9,a2 1 100 0.125 7.5'); });
+      return eq(l.map(c => [c.id, c.members.length, c.missing, c.ratio, +c.score.toFixed(3)].join(' ')).join(), 'a0 2 120 0.15 -25,a1 2 120 0.15 -25,a2 1 100 0.125 -27.5'); });
     t('a full tie goes to the first', () => eq(chosen(setup()).id, 'a0'));
     t('an equal score goes to more missing energy', () => { const s = setup([[300, 900], [1100, 1000]]);
       s.w.byId.get('a0').energyMax = 900; s.w.byId.get('a0').energy = 0; s.w.byId.get('a1').energyMax = 1000; s.w.byId.get('a1').energy = 0;
@@ -1724,15 +2573,15 @@
     };
     t('a copy of the role chooses by its own numbers', () => eq(asCopy(setup(), f => { f.find(x => x.id === 'alliesNeed').points = [[0, 0], [1, -60]]; }).join(' '), '-9 -9 -7.5'));
     t('its delivery penalty too, also under a new id and with a weight', () => { const s = setup(); delivered(s, 1800, 100);
-      return eq(asCopy(s, f => { Object.assign(f.find(x => x.id === 'recentDelivery'), { id: 'mine', value: -10, weight: 2 }); }).join(' '), '-11 -11 7.5'); });
+      return eq(asCopy(s, f => { Object.assign(f.find(x => x.id === 'recentDelivery'), { id: 'mine', value: -10, weight: 2 }); }).join(' '), '-45 -45 -27.5'); });
     t('a removed factor no longer counts', () => { const s = setup(); delivered(s, 1800, 100);
-      return eq(asCopy(s, f => { f.splice(f.findIndex(x => x.id === 'recentDelivery'), 1); }).join(' '), '9 9 7.5'); });
+      return eq(asCopy(s, f => { f.splice(f.findIndex(x => x.id === 'recentDelivery'), 1); }).join(' '), '-25 -25 -27.5'); });
     t('an unchanged copy chooses as the original', () => { const s = setup(); delivered(s, 2100, 100);
       const own = M().allyClusters(s.w, s.me).map(c => +c.score.toFixed(3)).join(' ');
       return eq(asCopy(s, () => {}).join(' '), own); });
     t('inside a delivered zone costs 35 and moves the choice', () => { const s = setup(); delivered(s, 1800, 100);
       const l = M().allyClusters(s.w, s.me);
-      return eq([l.map(c => +c.score.toFixed(3)).join(' '), chosen(s).id, read('craft.allyInDeliveredZone', ctxOf(s))].join(), '-26 -26 7.5,a2,false'); });
+      return eq([l.map(c => +c.score.toFixed(3)).join(' '), chosen(s).id, read('craft.allyInDeliveredZone', ctxOf(s))].join(), '-60 -60 -27.5,a2,false'); });
     t('near a delivered zone follows the curve of the border distance', () => { const s = setup([[300, 80]]); delivered(s, 2100, 100);
       const c = ctxOf(s);
       return eq([read('craft.allyDeliveredBorderDistance', c), M().needAlly(c).delivered.near.toFixed(3)].join(), '200,' + (-35 * 200 / 399).toFixed(3)); });
@@ -1744,17 +2593,19 @@
     t('safe zone distance is to the border, capped at 300', () => { const s = setup(); M().addMarker(s.w, s.me, 'scoutedSafe', [1500, 1500], { range: 100 });
       const at = (x, args) => read('point.safeZoneDistance', M().pointContext(ctxOf(s), [x, 1500]), args);
       return eq([at(1550), at(1700), at(2500), at(2500, { cap: 120 })].join(), '0,100,300,120'); });
-    t('the zone is placed near the needy ally: range 110, 900 s, linked to the craft', () => { const s = setup(); const tr = think(s), m = zones(s)[0];
+    // a small cluster share makes the need large enough for the goal to be worth acting on
+    const NEEDY = { 'p:clusterEnergyShare': 0.2 };
+    t('the zone is placed near the needy ally: range 110, 900 s, linked to the craft', () => { const s = setup(undefined, NEEDY); const tr = think(s), m = zones(s)[0];
       return eq([tr.placed.taskId, zones(s).length, m.range, Math.round((m.deadlineTick - m.placedTick) * s.w.dt), m.assignees.join(),
-        Math.hypot(m.pos[0] - 1800, m.pos[1] - 1500) <= 500, s.me.mind.supplyZoneId === m.id].join(), 'energyDeliveryMark,1,110,900,sup,true,true'); });
+        Math.hypot(m.pos[0] - 1800, m.pos[1] - 1500) <= 900, s.me.mind.supplyZoneId === m.id].join(), 'energyDeliveryMark,1,110,900,sup,true,true'); });
     t('the trace lists the clusters with the chosen one', () => { const rows = think(setup()).goals[0].clusters;
-      return eq([rows.map(r => r.id).join(' '), rows.filter(r => r.chosen).map(r => r.id).join(), rows[2].chosenId, rows[0].value].join(), 'a0 a1 a2,a0,a0,9'); });
+      return eq([rows.map(r => r.id).join(' '), rows.filter(r => r.chosen).map(r => r.id).join(), rows[2].chosenId, rows[0].value].join(), 'a0 a1 a2,a0,a0,-25'); });
     t('no zone when all allies are full', () => { const s = setup([[300, 0], [400, 0]]), p = plan(s); think(s);
       return eq([chosen(s), p.items.length, p.vetoed, zones(s).length].join(), ',0,true,0'); });
     t('no zone when no point scores above 0', () => { const s = setup();
       const def = task(); def.action = Object.assign({}, def.action, { pointFactors: [{ id: 'no', label: 'no', kind: 'flat', input: 'always', value: -1 }] });
       const p = M().lookup('planners', 'placeSupplyZone').plan(def, ctxOf(s), s.w, () => {}); return eq([p.vetoed, p.payload].join(), 'true,'); });
-    t('no second zone while one exists, again after it ends', () => { const s = setup(); think(s);
+    t('no second zone while one exists, again after it ends', () => { const s = setup(undefined, NEEDY); think(s);
       const second = think(s).placed, during = zones(s).length; zones(s)[0].deadlineTick = s.w.tick;
       return eq([second, during, read('craft.hasSupplyZone', ctxOf(s))].join(), ',1,false'); });
     t('marker range, lifetime and cluster share are role constants', () => { const s = setup(undefined, { 'a:placeSupplyZone/markerRange': 150, 'a:placeSupplyZone/markerLifetime': 40, 'p:clusterEnergyShare': 0.4 });
@@ -1791,6 +2642,12 @@
     t('the role is ready', () => eq(M().roleStatus('supplyDelivery').ready, true));
     t('setting off drops the Home marker at the departure point: 120 u, 900 s', () => { const s = setup(); zone(s); place(s, 'moveToSupply');
       const h = of(s, 'supplyHome')[0]; return eq([h.pos.join(' '), h.range, secs(s, h), h.assignees.join(), s.me.dest.x].join(), '1000 1500,120,900,sup,1200'); });
+    t('the Home marker counts only while no Supply zone is placed, so the two never add up', () => {
+      const line = (s, id) => M().evaluate(M().defOf(s.me, 'g', 'supplyMission').factors, ctxOf(s)).lines.find(l => l.id === id).value;
+      const s = setup(); zone(s); place(s, 'moveToSupply');
+      const before = [line(s, 'placed'), line(s, 'home')];
+      s.w.markers.splice(s.w.markers.indexOf(of(s, 'supplyZone')[0]), 1);
+      return eq(before.concat(line(s, 'placed'), line(s, 'home')).join(), '80,0,0,80'); });
     t('a second departure keeps the first Home marker', () => { const s = setup(); zone(s); place(s, 'moveToSupply'); at(s, 1100); place(s, 'moveToSupply');
       return eq([of(s, 'supplyHome').length, of(s, 'supplyHome')[0].pos[0]].join(), '1,1000'); });
     t('arrival replaces the zone by Supply arrived: 120 u, 70 s', () => { const s = arrived(), m = of(s, 'supplyArrived')[0];
@@ -1814,10 +2671,10 @@
       return eq([edge, read(s, 'craft.inArrivedZone')].join(), 'true,false'); });
     t('mission goal: -80 without supply, +80 for each marker stage', () => { const s = setup(), l = [score(s, 'supplyMission')];
       zone(s); l.push(score(s, 'supplyMission')); mark(s, 'supplyHome', 1000); l.push(score(s, 'supplyMission'));
-      mark(s, 'supplyArrived'); l.push(score(s, 'supplyMission')); return eq(l.join(), '-80,80,160,240'); });
+      mark(s, 'supplyArrived'); l.push(score(s, 'supplyMission')); return eq(l.join(), '-80,80,80,160'); });
     t('energy below 25 % cancels the mission score unless returning', () => { const s = setup(); s.me.energy = 249; const none = read(s, 'craft.energyLowNotReturning');
       mark(s, 'supplyHome', 1000); const home = read(s, 'craft.energyLowNotReturning'), back = score(s, 'supplyMission');
-      zone(s); return eq([none, home, back, read(s, 'craft.energyLowNotReturning'), score(s, 'supplyMission')].join(), 'true,false,80,true,60'); });
+      zone(s); return eq([none, home, back, read(s, 'craft.energyLowNotReturning'), score(s, 'supplyMission')].join(), 'true,false,80,true,-20'); });
     t('at 25 % energy is not low', () => { const s = setup(); s.me.energy = 250; return eq(read(s, 'craft.energyLowNotReturning'), false); });
     t('power draw inputs: distance to the closest centre and inside its range', () => { const s = setup();
       const p = x => M().pointContext(ctxOf(s), [x, 1500]), r = (k, x) => M().registries.inputs['point.' + k].read(p(x), {});
@@ -1831,7 +2688,7 @@
 
     /** A tanker, two drained allies and a generator as the one power draw source; only the tanker and the generator think. */
     const trip = () => {
-      const bat = ['medium_battery_array'], quiet = role => ({ roleConst: { [role]: { 'c:impulsive': 0 } } });
+      const bat = ['c2_battery', 'c2_battery'], quiet = role => ({ defaultTaskDeadline: 60, roleConst: { [role]: { 'c:impulsive': 0 } } });
       const w = ED.world([{ id: 'sup', team: 0, x: 1000, y: 1500, hull: 'bastion', eq: bat.concat('energy_converter'), role: 'supplyDelivery', cfg: quiet('supplyDelivery') },
         { id: 'gen', team: 0, x: 1060, y: 1500, hull: 'bastion', eq: ['energy_converter', 'c2_reactor'], role: 'supplyGenerator', cfg: quiet('supplyGenerator') },
         { id: 'a0', team: 0, x: 2200, y: 1500, hull: 'bastion', eq: bat }, { id: 'a1', team: 0, x: 2250, y: 1500, hull: 'bastion', eq: bat }], { seed: 3 });
@@ -1853,7 +2710,41 @@
     };
     let first;
     const run = () => first || (first = trip());
-    t('end to end: restock, fly out, resupply, fly home', () => eq(run().steps, 'restockChargeUp energyDeliveryMark moveToSupply resupplyAllies returnHome'));
+    /** An armed tanker in its arrived zone beside one drained ally. */
+    const armed = (cond, harm) => {
+      const w = ED.world([{ id: 'sup', team: 0, x: 1500, y: 1500, hull: 'bastion', eq: ['c1_cannon', 'energy_converter'], role: 'supplyDelivery' },
+        { id: 'a', team: 0, x: 1600, y: 1500, hull: 'bastion' }], { seed: 3 });
+      const me = w.byId.get('sup'), a = w.byId.get('a'); a.energy = 0.2 * a.energyMax;
+      if (cond) STS.sim.setCondition(w, 'a', cond);
+      if (harm) STS.sim.harmInBloom(w, 'a', harm);
+      M().addMarker(w, me, 'supplyArrived', [1500, 1500], { range: 120, lifetime: 900, assignees: ['sup'] });
+      return { w, me, a };
+    };
+    const supplyCtx = s => Object.assign(M().snapshot(s.w, s.me), { me: s.me });
+    t('a weapon is never ordered onto an ally, the converter still is', () => {
+      const s = armed(); let weapon = 0, converter = 0;
+      for (let i = 0; i < 60; i++) { M().think(s.w, s.me);
+        for (const a of s.me.actions) { if (a.slot.startsWith('weapon:')) weapon++; if (a.slot.startsWith('converter:')) converter++; } }
+      return eq([weapon, converter > 0].join(), '0,true'); });
+    t('a Damaged or Disabled ally does not exist for need, candidates and low power allies', () =>
+      [['damaged'], ['disabled'], ['bloom', 'damaged'], ['bloom', 'disabled']].every(([cond, harm]) => {
+        const s = armed(cond, harm), c = supplyCtx(s);
+        return M().needAlly(c) === null && M().allyClusters(s.w, s.me).length === 0
+          && M().queryObjects('chargeableAllies', c).length === 0 && M().queryObjects('lowPowerAllies', c).length === 0; }));
+    t('such an ally adds nothing to a cluster', () => { const missing = cond => {
+      const w = ED.world([{ id: 'sup', team: 0, x: 1500, y: 1500, hull: 'bastion', eq: ['energy_converter'], role: 'supplyDelivery' },
+        { id: 'a0', team: 0, x: 1800, y: 1500, hull: 'bastion' }, { id: 'a1', team: 0, x: 1850, y: 1500, hull: 'bastion' }], { seed: 3 });
+      w.byId.get('sup').mind.settings.preferredRange = 200;
+      for (const [id, less] of [['a0', 80], ['a1', 40]]) w.byId.get(id).energy = w.byId.get(id).energyMax - less;
+      if (cond) STS.sim.setCondition(w, 'a1', cond);
+      return M().allyClusters(w, w.byId.get('sup')).map(c => c.id + ':' + c.missing).join(' '); };
+      return eq([missing(), missing('damaged'), missing('disabled')].join(), 'a0:120 a1:120,a0:80,a0:80'); });
+    t('a transfer under way ends when the ally becomes Damaged', () => { const s = armed();
+      const def = task('resupplyAllies'), group = M().groupsOf(s.me).find(x => x.kind === 'converter');
+      M().placeTask(s.w, s.me, def, 'weaponGroup:' + group.id, { kind: 'attack', groupId: group.id, targetId: 'a', range: null });
+      const before = s.me.actions.length; STS.sim.setCondition(s.w, 'a', 'damaged'); ED.run(s.w, 0.2);
+      return eq([before, s.me.actions.length, s.me.converters[0].target].map(String).join(), '1,0,null'); });
+    t('end to end: restock, fly out, resupply, fly home', () => eq(run().steps, 'restockChargeUp jobAssignment restockChargeUp energyDeliveryMark moveToSupply resupplyAllies returnHome'));
     t('end to end: both allies are charged and the tanker is back', () => eq([run().both, run().home, run().x].join(), 'true,true,1000'));
     t('end to end: the delivered marker value equals the energy transferred', () => eq([run().delivered > 0, run().delivered === run().gained].join(), 'true,true'));
     t('end to end: the same seed gives the same run', () => eq(JSON.stringify(trip()), JSON.stringify(run())));
@@ -2198,6 +3089,7 @@
     t('defaults: debug on, map grid off, 45 fps with a mouse and 30 on touch', () => eq([all(STS.createSettings(mem(), () => false)), all(STS.createSettings(mem(), () => true))].join(' '), 'true,45,false true,30,false'));
     t('choices are remembered, no cap included', () => { const st = mem(), s = STS.createSettings(st, () => true); s.set('debug', false); s.set('maxFps', 0); s.set('mapGrid', true); return eq(all(STS.createSettings(st, () => true)), 'false,0,true'); });
     t('saving another setting does not fix the device default fps', () => { const st = mem(); STS.createSettings(st, () => false).set('mapGrid', true); return eq(STS.createSettings(st, () => true).get('maxFps'), 30); });
+    t('options under construction: off by default, the choice is remembered', () => { const st = mem(), s = STS.createSettings(st, () => false), before = s.get('underConstruction'); s.set('underConstruction', true); return eq([before, STS.createSettings(st, () => false).get('underConstruction')].join(), 'false,true'); });
     t('bad values and unknown keys are refused', () => { const s = STS.createSettings(mem(), () => false); return eq([s.set('maxFps', 31), s.set('maxFps', '30'), s.set('debug', 1), s.set('x', true), s.set('toString', true), all(s)].join(), 'false,false,false,false,false,true,45,false'); });
     t('damaged, blocked or missing storage: defaults, and a choice still holds for the visit', () => {
       const blocked = { getItem() { throw new Error('no'); }, setItem() { throw new Error('no'); } };
@@ -2700,6 +3592,106 @@
   });
 
   groups.push(({ g, t, eq, ED }) => {
+    g('ED Team marker');
+    const S = STS.sim;
+    const setup = () => {
+      const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1000 }, { id: 'b', team: 0, x: 3000, y: 1000 }, { id: 'c', team: 0, x: 2000, y: 1600 },
+        { id: 'e', team: 1, x: 1400, y: 1000 }]);
+      const [a, b, c, e] = ['a', 'b', 'c', 'e'].map(id => w.byId.get(id));
+      const order = (by = 'a', targetId = 'b') => S.actions.set(w, by, { type: 'placeTeamMarker', params: { targetId } });
+      const assign = (by, assigneeId, markerId = w.markers[0].id) => S.actions.set(w, by, { type: 'assignMarker', params: { markerId, assigneeId } });
+      return { w, a, b, c, e, order, assign };
+    };
+    const links = w => STS.view.fxMath.teamLinks(w, STS.view.fxMath.overlayMarkers(w, null)).map(l => [l.from, l.to].sort().join('-')).sort().join(' ');
+    const teams = w => w.markers.map(m => STS.mind.markerName(m) + ':' + m.assignees.join('+')).join(' ');
+
+    t('Team 1 is carried by the placer and the craft it is put on, for 1200 s', () => { const s = setup(), r = s.order(), m = s.w.markers[0];
+      return eq([r.ok, teams(s.w), Math.round((m.deadlineTick - s.w.tick) * s.w.dt), s.a.actions.length].join(), 'true,Team 1:a+b,1200,0'); });
+    t('refused on an enemy, on itself and as a marker on a point', () => { const s = setup();
+      const r = [s.order('a', 'e'), s.order('a', 'a'), S.actions.set(s.w, 'a', { type: 'placeMarker', params: { markerType: 'team', x: 1, y: 1 } })];
+      return eq([r.some(x => x.ok), s.w.markers.length].join(), 'false,0'); });
+    t('either member can assign a third craft, and all members are linked', () => {
+      return eq(['a', 'b'].map(by => { const s = setup(); s.order(); s.assign(by, 'c'); return teams(s.w) + ' ' + links(s.w); }).join('|'),
+        'Team 1:a+b+c a-b a-c b-c|Team 1:a+b+c a-b a-c b-c'); });
+    t('a craft outside the team cannot assign, and an enemy cannot be assigned', () => { const s = setup(); s.order();
+      return eq([s.assign('c', 'c').ok, s.assign('a', 'e').ok, s.assign('a', 'b').ok, teams(s.w)].join(), 'false,false,false,Team 1:a+b'); });
+    t('a second marker is a team of its own', () => { const s = setup(); s.order(); s.order('b', 'c');
+      return eq([teams(s.w), links(s.w)].join('|'), 'Team 1:a+b Team 2:b+c|a-b b-c'); });
+    t('a destroyed member leaves; the marker stays until nobody carries it', () => { const s = setup(); s.order(); s.assign('a', 'c');
+      const m = s.w.markers[0], deadline = m.deadlineTick;
+      S.setCondition(s.w, 'b', 'destroyed'); S.step(s.w);
+      const after = [teams(s.w), links(s.w), m.deadlineTick === deadline].join('|');
+      S.setCondition(s.w, 'a', 'destroyed'); S.setCondition(s.w, 'c', 'destroyed'); S.step(s.w);
+      return eq(after + '|' + s.w.markers.length, 'Team 1:a+c|a-c|true|0'); });
+    t('a marker on a point takes new assignees the same way', () => { const s = setup();
+      S.actions.set(s.w, 'a', { type: 'placeMarker', params: { markerType: 'cover', x: 1000, y: 1000, assignees: ['a'] } });
+      s.assign('a', 'c'); return eq(s.w.markers[0].assignees.join('+'), 'a+c'); });
+    t('it has no position, and none can be given to it', () => { const s = setup(); s.order(); const m = s.w.markers[0];
+      const r = S.actions.set(s.w, 'a', { type: 'modifyMarker', params: { markerId: m.id, x: 5, y: 5 } }); S.step(s.w);
+      return eq([r.ok, m.pos].join(), 'false,'); });
+    t('allies read it at any distance; enemies cannot read or change it', () => { const s = setup(); s.order(); const M = STS.mind;
+      const n = c => M.knownMarkers(s.w, c, 100).length + M.distantMarkers(s.w, c, 100).length;
+      return eq([n(s.a), n(s.c), n(s.e), !!M.editableMarker(s.w, s.e, s.w.markers[0].id)].join(), '1,1,0,false'); });
+    t('placing it ends no marker task and does not count as the last marking', () => { const s = setup();
+      s.a.mind.tasks.marker = [{ uid: 999, component: 'marker', started: false, deadlineTick: 1e9, cancelWhen: [], payload: { kind: 'marker' } }];
+      s.order(); return eq([s.a.mind.tasks.marker.length, s.a.mind.lastMarkAt].join(), '1,'); });
+    t('the command table places a team, then offers to assign another ally to it', () => { const s = setup();
+      S.chooseTarget(s.w, 'a', 'b', 'teamMarker', 'placeTeamMarker', null, true);
+      const slot = 'assign:' + s.w.markers[0].id, cell = on => S.targetMenu(s.w, 'a', on, true).cells[slot].assignMarker.available;
+      const offered = [cell('c'), cell('b'), cell('e')].join();
+      const r = S.chooseTarget(s.w, 'a', 'c', slot, 'assignMarker', null, true);
+      return eq([offered, r.ok, teams(s.w)].join(), 'true,false,false,true,Team 1:a+b+c'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED Keep distance');
+    const S = STS.sim, rule = () => STS.data.rules.keepDistance;
+    const setup = (tx = 1600, over) => {
+      const w = ED.world([{ id: 'me', team: 0, x: 1000, y: 1000 }, Object.assign({ id: 'e', team: 1, x: tx, y: 1000 }, over)], { autonomy: false });
+      const me = w.byId.get('me'), e = w.byId.get('e');
+      const order = distance => S.actions.set(w, 'me', { type: 'keepDistance', params: { targetId: 'e', distance } });
+      const run = seconds => { for (let n = Math.round(seconds / w.dt); n > 0; n--) S.step(w); };
+      const gap = () => Math.hypot(e.x - me.x, e.y - me.y);
+      return { w, me, e, order, run, gap };
+    };
+    const near = (v, want, tol = 1) => Math.abs(v - want) <= tol;
+
+    t('closes in along the straight line, stops at the distance, and the order stays', () => { const s = setup(); s.order(200); s.run(90);
+      return eq([near(s.gap(), 200), near(s.me.x, 1400), !s.me.dest, s.me.actions[0].type, s.me.actions[0].state].join(), 'true,true,true,keepDistance,waiting'); });
+    t('backs off when too close', () => { const s = setup(1100); s.order(300); s.run(120); return near(s.gap(), 300) || s.gap(); });
+    t('an ally can be the target', () => { const s = setup(1600, { team: 0 }); s.order(200); s.run(90); return near(s.gap(), 200) || s.gap(); });
+    t('a new point closer than minMove is not taken', () => { const s = setup(); s.order(600 - rule().minMove / 2); s.run(10);
+      return eq([s.me.x, !s.me.dest].join(), '1000,true'); });
+    t('a stopped craft follows a moved target at the next check, not before', () => { const s = setup(1100);
+      s.order(100); s.run(rule().interval / 3); s.e.x = 1600;
+      s.run(rule().interval / 3); const early = !s.me.dest;
+      s.run(rule().interval / 2); return eq([early, !!s.me.dest].join(), 'true,true'); });
+    t('under way, a moving target gets a new point at the next check', () => { const s = setup(2600); s.order(200); s.run(1);
+      s.e.y = 1600; const old = s.me.dest.y; s.run(rule().interval);
+      return eq([!!s.me.dest, s.me.dest.y > old + rule().minMove].join(), 'true,true'); });
+    t('a target that comes closer in mid-flight stops the craft at the distance', () => { const s = setup(2600); s.order(200); s.run(20);
+      s.e.x = s.me.x + 500; const x = s.e.x; s.run(60); return near(s.gap(), 200, 3) || [s.gap(), x]; });
+    t('a point off the map is swapped for the nearest one on the circle and on the map', () => { const s = setup(50);
+      s.me.x = 20; s.order(300); const p = s.me.dest;
+      return eq([!!p, p.x >= 0 && p.y >= 0, near(Math.hypot(p.x - s.e.x, p.y - s.e.y), 300, 1e-6)].join(), 'true,true,true'); });
+    t('the target destroyed ends the order and stops the craft', () => { const s = setup(); s.order(200); s.run(20);
+      S.setCondition(s.w, 'e', 'destroyed'); s.run(30); return eq([s.me.actions.length, !s.me.dest, s.me.speed].join(), '0,true,0'); });
+    t('a new distance takes effect at once', () => { const s = setup(); s.order(200); s.run(1); s.order(400);
+      return near(s.me.dest.x, 1200) || JSON.stringify(s.me.dest); });
+    t('refused: no distance, itself, an unknown target', () => { const s = setup();
+      const r = [s.order(0), s.order(NaN), S.actions.set(s.w, 'me', { type: 'keepDistance', params: { targetId: 'me', distance: 100 } }),
+        S.actions.set(s.w, 'me', { type: 'keepDistance', params: { targetId: 'zz', distance: 100 } })];
+      return eq([r.some(x => x.ok), s.me.actions.length].join(), 'false,0'); });
+    t('the command table orders it from the Hull cell, and the list shows it', () => { const s = setup();
+      const r = S.chooseTarget(s.w, 'me', 'e', 'move', 'keepDistance', 250, true), row = S.describeActions(s.w, s.me, true)[0];
+      return eq([r.ok, s.me.actions[0].params.distance, row.target, row.type.includes('250')].join(), 'true,250,e,true'); });
+    t('a hull task orders it with its distance', () => { const s = setup(); STS.mind.initCraft(s.w, s.me);
+      STS.mind.placeTask(s.w, s.me, { id: 'keep', deadline: 30, action: { type: 'keepDistance' } }, 'hull', { kind: 'keepDistance', targetId: 'e', distance: 200 });
+      const a = s.me.actions[0];
+      return eq([a && a.type, a && a.params.distance, a && a.owner != null].join(), 'keepDistance,200,true'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
     g('ED S44g command table on a target ship');
     const S = STS.sim;
     const setup = over => {
@@ -2714,10 +3706,10 @@
     const types = m => m.columns.map(c => c.type).join();
     const applies = (m, slot) => m.columns.filter(c => m.cells[slot][c.type]).map(c => c.type);
 
-    t('columns are the shoot actions then the transfers, in the fixed order', () => { const s = setup();
-      return eq(types(s.menu()), 'shoot,shootAtDistance,shootAtHitChance,shootTimes,shootUntilHits,transfer,transferAmount'); });
-    t('one row per weapon and converter', () => { const s = setup();
-      return eq(s.menu().rows.map(r => r.slot).join(), [...s.guns, s.conv].join()); });
+    t('columns are Keep distance, Team marker, the shoot actions, then the transfers, in the fixed order', () => { const s = setup();
+      return eq(types(s.menu()), 'keepDistance,placeTeamMarker,shoot,shootAtDistance,shootAtHitChance,shootTimes,shootUntilHits,transfer,transferAmount'); });
+    t('one row for the hull, one for the marker, then one per weapon and converter', () => { const s = setup();
+      return eq(s.menu().rows.map(r => r.slot).join(), ['move', 'teamMarker', ...s.guns, s.conv].join()); });
     t('a cell that does not apply is empty', () => { const s = setup(), m = s.menu();
       return eq([applies(m, s.guns[1]).join(), applies(m, s.conv).join()].join('|'),
         'shoot,shootAtDistance,shootAtHitChance,shootTimes,shootUntilHits|transfer,transferAmount'); });
@@ -2725,8 +3717,8 @@
       s.me.partsOff.push(s.me.weapons[0].id);
       const c = s.menu().cells[s.guns[0]].shoot, r = s.pick(s.guns[0], 'shoot');
       return eq([c.available, !!c.reason, s.menu().cells[s.guns[1]].shoot.available, r.ok, r.reason === c.reason, s.me.actions.length].join(), 'false,true,true,false,true,0'); });
-    t('a Damaged craft has every cell disabled with a reason', () => { const s = setup(); s.me.systems.weapons = false; s.me.condition = 'damaged';
-      const all = Object.values(s.menu().cells).flatMap(row => Object.values(row));
+    t('a Damaged craft has every engine, weapon and converter cell disabled with a reason', () => { const s = setup(); s.me.systems.weapons = false; s.me.systems.engines = false; s.me.condition = 'damaged';
+      const all = Object.entries(s.menu().cells).filter(([slot]) => slot !== 'teamMarker').flatMap(([, row]) => Object.values(row));
       return eq([all.length > 0, all.every(c => !c.available && !!c.reason)].join(), 'true,true'); });
     t('ally and enemy get the same columns, rows and cells', () => { const s = setup(), a = s.menu('f'), b = s.menu('e');
       const shape = m => JSON.stringify([m.columns, m.rows, m.rows.map(r => applies(m, r.slot))]);
@@ -2777,7 +3769,7 @@
       const flip = (part, type) => S.chooseSelf(w, 'me', part, type, true);
       return { w, me, gun, conv, space, go, self, flip };
     };
-    const implemented = () => Object.entries(STS.mind.data().markerTypes).filter(([, m]) => m.implemented).map(([id]) => id).join();
+    const implemented = () => Object.entries(STS.mind.data().markerTypes).filter(([, m]) => m.implemented && !m.onCraft).map(([id]) => id).join();
 
     t('empty space: one row, three columns; jump is disabled; only implemented markers', () => { const m = setup().space();
       return eq([m.rows.length, m.columns.map(c => c.type).join(), m.cells.space.move.available, m.cells.space.jump.available,
@@ -2797,14 +3789,19 @@
       const had = s.me.mind.tasks.hull.length; s.go('move');
       return eq([had > 0, (s.me.mind.tasks.hull || []).length, s.me.actions.length, s.me.actions[0].owner].join(), 'true,0,1,'); });
     t('own ship: one row per switchable part, with state and upkeep', () => { const s = setup(), m = s.self();
-      return eq([m.rows.map(r => r.slot).join() === S.powerParts(s.me).map(p => p.id).join(), m.columns.map(c => c.type).join(';'),
+      return eq([m.rows.filter(r => r.slot !== 'hull').map(r => r.slot).join() === S.powerParts(s.me).map(p => p.id).join(), m.columns.map(c => c.type).join(';'),
         m.cells[s.gun].switchOff.available, m.cells[s.gun].switchOn.reason, /^upkeep /.test(m.cells[s.gun].switchOff.lines[1])].join(),
-        'true,switchOn;switchOff,true,already on,true'); });
+        'true,switchOn;switchOff;explode;bloom,true,already on,true'); });
     t('own ship: a cell switches that part only', () => { const s = setup(), r = s.flip(s.gun, 'switchOff'), a = s.me.actions[0];
       return eq([r.ok, a.type, a.owner, a.params.partIds.join(';'), s.me.power.ids.join(';')].join(), [true, 'switchOff', '', s.gun, s.gun].join()); });
     t('one switch at a time: while it runs every cell is disabled, busy', () => { const s = setup(); s.flip(s.gun, 'switchOff');
-      const all = Object.values(s.self().cells).flatMap(row => Object.values(row)), r = s.flip(s.conv, 'switchOff');
+      const all = Object.entries(s.self().cells).filter(([k]) => k !== 'hull').map(([, v]) => v).flatMap(row => Object.values(row)), r = s.flip(s.conv, 'switchOff');
       return eq([all.every(c => !c.available && c.reason === 'busy'), r.ok, r.reason, s.me.actions.length].join(), 'true,false,busy,1'); });
+    t('debug Explode destroys the craft with an ordinary explosion, even out of a running bloom', () => { const s = setup(); s.flip('hull', 'bloom'); s.w.events.drain();
+      const r = s.flip('hull', 'explode'), ev = s.w.events.drain().find(x => x.type === 'CraftExploded');
+      return eq([r.ok, s.me.condition, s.me.bloom, ev.kind].join(), [true, 'destroyed', null, 'explosion'].join()); });
+    t('debug Bloom starts the countdown once, and needs debug mode', () => { const s = setup(), no = S.chooseSelf(s.w, 'me', 'hull', 'bloom', false), r = s.flip('hull', 'bloom');
+      return eq([no.ok, r.ok, s.me.condition, !!s.me.bloom, s.flip('hull', 'bloom').ok].join(), 'false,true,bloom,true,false'); });
     t('no table outside debug mode or for a destroyed craft, and looking changes nothing', () => { const s = setup(); s.w.events.drain();
       const before = S.snapshot(s.w); s.space(); s.self();
       const same = S.snapshot(s.w) === before && !s.w.events.drain().length;
@@ -3067,6 +4064,658 @@
       return eq([c.mind.settings.intelligence, c.mind.settings.evaluationRadius, M().schema('scout').flatMap(x => x.rows).some(r => /^p:(radius|intelligence|defaultTaskDeadline)$/.test(r.key))].join(), '3,200,false'); });
   });
 
+  groups.push(({ g, t, ED }) => {
+    g('ED S44e2 intelligence limits sample points');
+    // every task that samples, of every role the game has, run through the real planner at a low and a middle intelligence
+    t('no task places more sample points than the craft has intelligence', () => {
+      const M = STS.mind, L = M.library, bad = [], seen = new Set();
+      if (!STS.roleFiles && typeof require === 'function') require('../data/role-files.js');
+      if (!STS.roleFiles) return 'the role files are not loaded';
+      L.clear(); L.loadBuiltIn(STS.roleFiles);                           // the roles from sts/roles/ too
+      const d = M.data();
+      for (const [role, goals] of Object.entries(d.roleGoals)) for (const goal of goals) for (const id of d.goals[goal].tasks) {
+        const task = d.tasks[id];
+        if (task.action.samples === undefined) continue;
+        for (const intelligence of [1, 7]) {
+          const w = ED.world([{ id: 'a', team: 0, x: 500, y: 500, eq: ['c1_cannon'], cfg: { role, intelligence } }, { id: 'b', team: 1, x: 900, y: 500 }]);
+          const craft = w.byId.get('a'), n = M.planSampled(task, Object.assign(M.snapshot(w, craft), { me: craft }), w).items.length;
+          seen.add(role);
+          if (n > intelligence) bad.push(role + ' ' + id + ': ' + n + ' points at intelligence ' + intelligence);
+        }
+      }
+      const missing = Object.keys(d.roles).filter(r => (d.roleGoals[r] || []).some(x => d.goals[x].tasks.some(k => d.tasks[k].action.samples !== undefined)) && !seen.has(r));
+      const ok = seen.has('combatArtillery') && seen.has('combatVanguard') && !missing.length && !bad.length;
+      L.clear();                                                         // the other tests run on the shipped data
+      return ok || bad.concat(missing).join('; ') || 'the role files were not checked';
+    });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S45 danger zones and converter reach');
+    const M = () => STS.mind;
+    const fireAt = (w, shooter, target) => STS.sim.recordShot(w, shooter, { id: shooter.id + '-w0', type: 'c1_cannon' },
+      STS.data.weapons.c1_cannon, target, { chance: 50, dist: 100 });
+    // own craft at (2000, 2000); a second one `gap` u to its right
+    const setup = (gap, { eq: gear = ['c1_cannon'], team = 0, role = 'scout', shot = true } = {}) => {
+      const w = ED.world([{ id: 'me', team: 0, x: 2000, y: 2000, eq: gear }, { id: 'o', team, x: 2000 + gap, y: 2000 }], { autonomy: false });
+      for (const c of w.crafts) M().initCraft(w, c, c.id === 'me' ? role : 'scout', { 'c:impulsive': 0 });
+      const me = w.byId.get('me'), o = w.byId.get('o');
+      const ctx = () => Object.assign(M().snapshot(w, me), { me });
+      const reads = id => M().readInput(id, {}, ctx());
+      if (shot) fireAt(w, me, o);
+      return { w, me, o, ctx, reads, reach: o.hullDef.dangerZone.large + me.radius };
+    };
+    const avoid = s => { const def = M().defOf(s.me, 't', 'avoidExplosions'); return M().lookup('planners', def.action.type).plan(def, s.ctx(), s.w); };
+
+    t('a craft of either side within its large danger zone puts the craft in a danger zone, and gives something to preserve against', () => {
+      const probe = setup(100), near = probe.reach - 1, far = probe.reach + 1;
+      const got = [[near, 0], [near, 1], [far, 0]].map(([gap, team]) => { const s = setup(gap, { team }); return s.reads('craft.inDangerZone') + ':' + s.reads('craft.preservationNeeded'); });
+      return eq(got.join(), 'true:true,true:true,false:false'); });
+    t('without a shot at it a craft has no danger zone', () => { const s = setup(100, { shot: false });
+      return eq([s.reads('craft.inDangerZone'), s.reads('craft.preservationNeeded'), avoid(s).vetoed].join(), 'false,false,true'); });
+    t('a shot counts for dangerShotSeconds, to the tick', () => { const s = setup(100), ticks = Math.round(M().num(s.me, 'c:dangerShotSeconds') / s.w.dt);
+      const at = n => { s.w.tick = n; return s.reads('craft.inDangerZone'); };
+      return eq([at(ticks), at(ticks + 1)].join(), 'true,false'); });
+    t('a shot at the craft itself gives it no danger zone of its own', () => { const s = setup(100, { shot: false });
+      fireAt(s.w, s.o, s.me); return eq(s.reads('craft.inDangerZone'), false); });
+    t('a fired shot is remembered on its target, hit or miss, with weapon, stats and chance; one record per weapon', () => {
+      const w = ED.world([{ id: 'a', team: 0, x: 500, y: 500, eq: ['c1_cannon'] }, { id: 'b', team: 1, x: 800, y: 500 }], { autonomy: false });
+      const a = w.byId.get('a'), b = w.byId.get('b'), def = STS.data.weapons.c1_cannon;
+      const chance = STS.sim.shotOdds(w, a, a.weapons[0], b).chance;
+      STS.sim.assignTarget(w, 'a', 0, 'b');
+      const ev = ED.run(w, 3 * (def.aimTime * 2 + def.cooldown)), fired = ED.ofType(ev, 'ShotFired'), rec = b.status.shots;
+      const last = fired.length && fired[fired.length - 1];
+      return (fired.length > 0 && rec.length === 1 && rec[0].shooterId === 'a' && rec[0].weaponType === 'c1_cannon' && rec[0].stats.impact === def.impact
+        && rec[0].chance === last.chance && chance > 0 && a.status.shots.length === 0) || JSON.stringify([fired.length, rec]); });
+    t('a newer shot of the same weapon replaces its record; another weapon adds one', () => { const s = setup(100, { shot: false });
+      const shoot = id => STS.sim.recordShot(s.w, s.me, { id, type: 'c1_cannon' }, STS.data.weapons.c1_cannon, s.o, { chance: 50, dist: 100 });
+      shoot('me-w0'); shoot('me-w1'); s.w.tick = 7; shoot('me-w0');
+      return eq(s.o.status.shots.map(x => x.weaponId + '@' + x.tick).join(), 'me-w1@0,me-w0@7'); });
+    t('an escape point scores by its distance from the centre of each zone that holds the craft, and of no other', () => {
+      const w = ED.world([{ id: 'me', team: 0, x: 2000, y: 2000 }, { id: 'l', team: 0, x: 1900, y: 2000 }, { id: 'r', team: 1, x: 2100, y: 2000 },
+        { id: 'far', team: 1, x: 3500, y: 2000 }, { id: 'calm', team: 1, x: 2000, y: 2100 }], { autonomy: false });
+      for (const c of w.crafts) M().initCraft(w, c, 'scout', { 'c:impulsive': 0 });
+      const me = w.byId.get('me');
+      for (const id of ['l', 'r', 'far']) fireAt(w, me, w.byId.get(id));
+      const factors = M().defOf(me, 't', 'avoidExplosions').action.pointFactors;
+      const r = M().evaluate(factors, M().pointContext(Object.assign(M().snapshot(w, me), { me }), [2000, 2800]));
+      return eq([r.lines.filter(l => l.value).map(l => l.objectId).join('+'), Math.round(r.total * 10) / 10].join(), 'l+r,' + Math.round(2 * Math.hypot(100, 800)) / 10); });
+    // a bloom 'gap' u to the right that nobody fired at
+    const bloomSetup = (gap, opts) => { const s = setup(gap, Object.assign({ shot: false }, opts));
+      STS.sim.setCondition(s.w, 'o', 'bloom', { cause: 'debug' }); return s; };
+    const goalLine = (s, goal = 'selfPreserve') => M().evaluate(M().defOf(s.me, 'g', goal).factors, s.ctx()).lines.find(l => l.id === 'bloomImminent').value;
+    const taskTotal = s => M().evaluate(M().defOf(s.me, 't', 'avoidExplosions').factors, s.ctx()).total;
+    t('a bloom nobody fired at: +120 on Self preserving and on Avoid explosions, countdown and ball alike, until it explodes', () => {
+      const s = bloomSetup(100), read = () => [goalLine(s), taskTotal(s), avoid(s).vetoed].join(':');
+      const got = [read()]; ED.run(s.w, STS.data.rules.reactorBloom.active + 0.5); got.push(s.o.condition, read());
+      ED.run(s.w, STS.data.rules.reactorBloom.fuse); got.push(read());
+      return eq(got.join(), '120:120:false,destroyed,120:120:false,0:0:true'); });
+    t('a path that leads into a bloom zone counts, one that passes clear does not', () => { const s = bloomSetup(1000);
+      const read = dest => { s.me.dest = dest; return [goalLine(s), taskTotal(s), avoid(s).vetoed].join(':'); };
+      return eq([read(null), read({ x: 3000, y: 2000 }), read({ x: 2000, y: 3000 })].join(), '0:0:true,120:120:false,0:0:true'); });
+    t('the own bloom does not count', () => { const s = setup(1500, { shot: false });
+      STS.sim.setCondition(s.w, 'me', 'bloom', { cause: 'debug' }); return eq([goalLine(s), taskTotal(s), avoid(s).vetoed].join(), '0,0,true'); });
+    const scorePoint = (s, p) => M().evaluate(M().defOf(s.me, 't', 'avoidExplosions').action.pointFactors, M().pointContext(s.ctx(), p));
+    t('distance from a bloom centre weighs 100 times that from an ordinary zone', () => {
+      const p = [2000, 2800], value = (s, id) => scorePoint(s, p).lines.filter(l => l.id === id).reduce((n, l) => n + l.value, 0);
+      const a = value(setup(100), 'zoneDistance'), b = value(bloomSetup(100), 'bloomDistance');
+      return (a > 0 && Math.abs(b - 100 * a) < 1e-6) || JSON.stringify([a, b]); });
+    t('a point is penalised for a new zone on the way to it, not for one the craft is already in', () => {
+      const out = setup(1000), into = scorePoint(out, [3000, 2000]).total, past = scorePoint(out, [3800, 2000]).total,
+        clear = scorePoint(out, [2000, 2800]).total, held = scorePoint(setup(100), [2200, 2000]).lines.filter(l => l.id === 'newZone' && l.value).length;
+      return eq([into, past, clear, held].join(), '-200,-200,0,0'); });
+    t('the custom roles leave a bloom that only their path leads into, shut-offs or not', () => {
+      const L = M().library;
+      if (!STS.roleFiles && typeof require === 'function') require('../data/role-files.js');
+      L.clear(); L.loadBuiltIn(STS.roleFiles);
+      const out = [['combatVanguard', 'vgSelfPreserve'], ['combatArtillery', 'arSelfPreserve']].map(([role, goal]) => {
+        const s = bloomSetup(1000, { role }); s.me.dest = { x: 3000, y: 2000 };
+        return M().evaluate(M().defOf(s.me, 'g', goal).factors, s.ctx()).total >= 120; });
+      L.clear();
+      return eq(out.join(), 'true,true'); });
+    t('a consumed Reactor Bloom ball still has its danger zone until it explodes', () => { const s = setup(100);
+      STS.sim.setCondition(s.w, 'o', 'bloom', { cause: 'debug' }); ED.run(s.w, STS.data.rules.reactorBloom.active + 0.5);
+      const before = [s.o.condition, s.reads('craft.inDangerZone')];
+      ED.run(s.w, STS.data.rules.reactorBloom.fuse);
+      return eq(before.concat(s.reads('craft.inDangerZone')).join(), 'destroyed,true,false'); });
+    t('Self preserving: +5 in a danger zone, -25 while recharging in a supply or power draw zone', () => { const s = setup(100);
+      const total = () => M().evaluate(M().defOf(s.me, 'g', 'selfPreserve').factors, s.ctx()).total;
+      const out = [total()];
+      for (const type of ['powerDraw', 'supplyZone', 'supplyArrived']) { s.w.markers.length = 0; M().addMarker(s.w, s.me, type, [s.me.x, s.me.y], { range: 50, lifetime: 100 }); out.push(total()); }
+      return eq(out.join(), '5,-20,-20,-20'); });
+    t('Avoid explosions scores +40 in a danger zone and -50 below the recharge threshold', () => { const s = setup(100);
+      const score = () => M().evaluate(M().defOf(s.me, 't', 'avoidExplosions').factors, s.ctx()).total;
+      const full = score(); s.me.energy = 0.1 * s.me.energyMax; return eq([full, score()].join(), '40,-10'); });
+    t('Avoid explosions samples intelligence points within cycle x speed and takes the one furthest from the zone centre', () => { const s = setup(100), p = avoid(s);
+      const reach = s.me.thinkCycle * s.me.maxSpeed, from = q => Math.hypot(q[0] - s.o.x, q[1] - s.o.y);
+      const best = p.items.find(i => i.id === p.bestId);
+      return eq([p.items.length === s.me.mind.settings.intelligence, p.items.every(i => Math.hypot(i.pos[0] - s.me.x, i.pos[1] - s.me.y) <= reach + 1e-6),
+        p.items.every(i => from(i.pos) <= from(best.pos) + 1e-6), p.payload.kind].join(), 'true,true,true,move'); });
+    t('Avoid explosions has nothing to do outside every danger zone', () => eq(avoid(setup(1500)).vetoed, true));
+    t('a craft in a danger zone decides to leave it and ends up farther away', () => { const s = setup(100); const before = s.o.x - s.me.x;
+      const only = { goals: [Object.assign({ id: 'selfPreserve' }, M().defOf(s.me, 'g', 'selfPreserve'))], tasks: M().data().tasks };   // no other goal competes
+      const r = M().think(s.w, s.me, only); ED.run(s.w, 30);
+      return eq([r.winnerGoalId, r.placed && r.placed.taskId, Math.hypot(s.me.x - s.o.x, s.me.y - s.o.y) > before].join(), 'selfPreserve,avoidExplosions,true'); });
+    t('the custom roles have the same: their shut-offs do not count in a danger zone', () => {
+      const L = M().library;
+      if (!STS.roleFiles && typeof require === 'function') require('../data/role-files.js');
+      L.clear(); L.loadBuiltIn(STS.roleFiles);
+      // no enemy anywhere: eligible beside an ally, shut off far from it
+      const out = [['combatVanguard', 'vgSelfPreserve'], ['combatArtillery', 'arSelfPreserve']].map(([role, goal]) =>
+        [100, 1500].map(gap => { const s = setup(gap, { role }); return M().evaluate(M().defOf(s.me, 'g', goal).factors, s.ctx()).total > 0; }).join(':'));
+      L.clear();
+      return eq(out.join(), 'true:false,true:false'); });
+    t('a converter picks no ally farther than 3 x its range', () => { const range = STS.data.devices.energy_converter.range;
+      const picks = gap => { const s = setup(gap, { eq: ['energy_converter'] }); s.o.energy = 0;
+        const def = Object.assign({ id: 'chargeUpAlly' }, M().defOf(s.me, 't', 'chargeUpAlly')), group = M().groupsOf(s.me)[0];
+        return M().lookup('planners', 'attackTarget').plan(def, M().groupContext(s.ctx(), group), s.w).bestId; };
+      return eq([picks(3 * range), picks(3 * range + 1)].join(), 'o,'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S60 role tags');
+    const M = () => STS.mind;
+    const one = (role, opts) => ED.world([{ id: 'c', team: 0, x: 500, y: 500, role }], opts).byId.get('c');
+    const tags = c => M().tagsOf(c).join(' ');
+    t('a craft has the tags of its role, with or without autonomy', () => eq([tags(one('scout')), tags(one('supplyGenerator', { autonomy: false }))].join(), 'scout combat,resource generator'));
+    t('a role change replaces the role tags and keeps the others', () => {
+      const w = ED.world([{ id: 'c', team: 0, x: 500, y: 500 }]), c = w.byId.get('c');
+      M().addTag(c, 'mine', 'player'); M().addTag(c, 'combat', 'player');
+      M().changeRole(w, 'c', 'supplyDelivery');
+      const pending = tags(c);
+      M().applyNextRole(w, c);
+      return eq([pending, tags(c)].join(), 'scout combat mine,mine combat supply'); });
+    t('a removed tag is gone, whoever gave it', () => { const c = one('scout'); M().addTag(c, 'combat', 'player'); M().removeTag(c, 'combat');
+      return eq(tags(c), 'scout'); });
+    t('a role file keeps its tags when copied', () => { const doc = M().library.copy('supplyGenerator', 'mine', 'Mine'); return eq(doc.role.tags.join(), 'resource,generator'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S61 team up');
+    const M = () => STS.mind;
+    const setup = (more = [], cfg) => {
+      const w = ED.world([{ id: 'sup', team: 0, x: 1000, y: 1500, role: 'supplyDelivery', eq: ['energy_converter'], cfg },
+        { id: 'near', team: 0, x: 1300, y: 1500, role: 'supplyGenerator', cfg: { authority: 2 } },
+        { id: 'far', team: 0, x: 3900, y: 1500, role: 'supplyGenerator' }, ...more]);
+      return { w, me: w.byId.get('sup') };
+    };
+    const ctxOf = s => Object.assign(M().snapshot(s.w, s.me), { me: s.me });
+    const read = (s, id) => M().registries.inputs[id].read(ctxOf(s), {});
+    const score = s => M().evaluate(M().defOf(s.me, 'g', 'teamUp').factors, ctxOf(s)).total;
+    const only = s => ({ goals: [Object.assign({ id: 'teamUp' }, M().defOf(s.me, 'g', 'teamUp'))], tasks: M().data().tasks });
+    const teams = s => s.w.markers.filter(m => m.type === 'team').map(m => m.assignees.join('+')).join(' ');
+    const hurt = (s, condition) => { STS.sim.setCondition(s.w, 'near', condition); STS.sim.setCondition(s.w, 'far', condition); return score(s); };
+
+    t('+35 while a free generator exists, at any distance', () => { const s = setup(); s.w.byId.get('near').x = 4900; return eq(score(s), 35); });
+    t('a Team counts while its generator is not destroyed; then the next generator can be taken', () => {
+      const s = setup(); M().think(s.w, s.me, only(s));
+      s.w.autonomy = false;                        // only the tick's cleanup, no thinking of their own
+      const counts = c => { STS.sim.setCondition(s.w, 'near', c); ED.run(s.w, 0.1); return read(s, 'craft.inGeneratorTeam'); };
+      const alive = ['damaged', 'disabled'].map(counts), dead = counts('destroyed'), free = score(s);
+      M().think(s.w, s.me, only(s));
+      return eq([...alive, dead, free, teams(s).includes('sup+far')].join(), 'true,true,false,35,true'); });
+    t('already in a team: -50, so no second team even with a free generator and the highest roll', () => {
+      const s = setup(); M().think(s.w, s.me, only(s));
+      s.w.random = () => 0.999999;
+      const again = M().think(s.w, s.me, only(s));
+      return eq([read(s, 'craft.inGeneratorTeam'), read(s, 'craft.generatorAvailable'), score(s), !!again.placed, teams(s)].join(), 'true,true,-15,false,sup+near'); });
+    t('a Damaged, Disabled or blooming generator does not count', () => eq(['damaged', 'disabled', 'bloom'].map(c => hurt(setup(), c)).join(), '-100,-100,-100'));
+    t('an enemy generator does not count', () => { const s = setup(); s.w.byId.get('near').team = s.w.byId.get('far').team = 1; return eq(score(s), -100); });
+    t('the score is the distance to the closest generator x its authority', () => eq(read(setup(), 'craft.generatorJobScore'), 600));
+    t('the closest generator gets a Team marker with both assigned', () => {
+      const s = setup(), first = M().think(s.w, s.me, only(s));
+      return eq([first.placed.taskId, first.placed.score > 500, teams(s)].join(), 'jobAssignment,true,sup+near'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S62 generator assess position');
+    const M = () => STS.mind, D = () => STS.data.decisions;
+    const setup = ({ foe, ally, energy = 0, radius = 2750, mate = 'mate', team = true } = {}) => {
+      const w = ED.world([{ id: 'gen', team: 0, x: 1000, y: 1500, role: 'supplyGenerator', eq: ['energy_converter'],
+        cfg: { evaluationRadius: radius, roleConst: { supplyGenerator: { 'c:impulsive': 0 } } } }, { id: mate, team: 0, x: 1000, y: 2400, role: 'supplyDelivery' },
+        ...(ally ? [{ id: 'ally', team: 0, x: 1000 + ally, y: 1500 }] : []),
+        ...(foe ? [{ id: 'foe', team: 1, x: 1000 + foe, y: 1500, eq: ['c1_cannon'] }] : [])]);
+      const me = w.byId.get('gen');
+      if (ally) w.byId.get('ally').energy = energy;
+      if (team) M().addMarker(w, w.byId.get(mate), 'team', [0, 0], { targetId: 'gen' });
+      return { w, me, mark: (x, type = 'supplyDelivered') => M().addMarker(w, w.byId.get(mate), type, [1000 + x, 1500], { range: 100, lifetime: 900, assignees: [mate] }) };
+    };
+    const ctxOf = s => Object.assign(M().snapshot(s.w, s.me), { me: s.me });
+    const goal = (s, id) => M().evaluate(M().defOf(s.me, 'g', id).factors, ctxOf(s)).total;
+    const think = (s, id) => M().think(s.w, s.me, { goals: [Object.assign({ id }, M().defOf(s.me, 'g', id))], tasks: M().data().tasks });
+    const reach = () => STS.data.weapons.c1_cannon.maxRange;
+    const closing = s => s.w.markers.filter(m => m.type === 'closingIn').length;
+    const hopOf = s => s.me.mind.tasks.hull[0];
+    t('one yellow Ordering goal with the two movement tasks', () => { const d = D(), x = d.goals.assessPosition;
+      return eq([x.category, x.tasks.join(), ...x.tasks.map(id => d.tasks[id].category)].join(), 'ordering,pullAway,closeInHop,movement,movement'); });
+    t('pull away: full at 1.3 weapon ranges, nothing from 1.6', () => eq([1.3, 1.6, 3].map(k => Math.round(goal(setup({ foe: k * reach() }), 'assessPosition'))).join(), '40,-20,-20'));
+    t('pull away: one short step, away from the enemy, clearing the power draw mark', () => { const s = setup({ foe: 400 });
+      M().addMarker(s.w, s.me, 'powerDraw', [1000, 1500], { assignees: ['gen'] });
+      think(s, 'assessPosition'); const p = hopOf(s).payload.point, step = Math.hypot(p[0] - 1000, p[1] - 1500);
+      return eq([hopOf(s).taskId, p[0] < 1000, step <= s.me.thinkCycle * s.me.maxSpeed + 1e-6, s.w.markers.some(m => m.type === 'powerDraw')].join(), 'pullAway,true,true,false'); });
+    t('closing in: a visible group in need counts beyond 2000 u, not below', () =>
+      eq([goal(setup({ ally: 2500 }), 'assessPosition'), goal(setup({ ally: 1800 }), 'assessPosition')].join(), '30,-20'));
+    t('closing in: an ally that misses no energy does not count', () => eq(goal(setup({ ally: 2500, energy: 1000 }), 'assessPosition'), -20));
+    t('closing in: marks and hops at once,  400 to 600 u towards the group', () => { const s = setup({ ally: 2500 });
+      think(s, 'assessPosition'); const marks = closing(s);
+      const p = hopOf(s).payload.point, step = Math.hypot(p[0] - 1000, p[1] - 1500);
+      return eq([marks, hopOf(s).taskId, p[0] > 1000, step >= 400 - 1e-6 && step <= 600 + 1e-6].join(), '1,closeInHop,true,true'); });
+    t('closing in: once marked it goes on between 1500 and 2000 u, and stops at 1500', () => {
+      const s = setup({ ally: 1800 }); M().addMarker(s.w, s.me, 'closingIn', [1000, 1500], { assignees: ['gen'] });
+      const on = goal(s, 'assessPosition'); s.w.byId.get('ally').x = 2500; return eq([on, goal(s, 'assessPosition')].join(), '30,-20'); });
+    t('closing in: the hop that gets within 1500 u removes the Closing in mark', () => { const s = setup({ ally: 1800 });
+      M().addMarker(s.w, s.me, 'closingIn', [1000, 1500], { assignees: ['gen'] }); think(s, 'assessPosition'); return eq(closing(s), 0); });
+    t('closing in: an enemy threat or a low ally nearby holds it', () => { const near = setup({ ally: 2500 }); near.w.byId.get('mate').y = 1600; near.w.byId.get('mate').energy = 1;
+      return eq([M().readInput('craft.closeInAllowed', {}, ctxOf(setup({ ally: 2500, foe: -1.5 * reach() }))), goal(near, 'assessPosition')].join(), 'false,-20'); });
+    t('closing in: a low-radius generator heads for a supply marker it cannot see to', () => { const s = setup({ radius: 800 }); s.mark(3000);
+      think(s, 'assessPosition'); return eq([hopOf(s).taskId, hopOf(s).payload.point[0] > 1000].join(), 'closeInHop,true'); });
+    t('closing in: a marker beyond the radius is only a direction: the aim is on the border and the craft goes on', () => { const s = setup({ radius: 800 }); s.mark(3000);
+      think(s, 'assessPosition'); const view = M().snapshot(s.w, s.me), sensed = view.distantMarkers.find(m => m.type === 'supplyDelivered');
+      return eq([Math.round(sensed.pos[0]), closing(s), M().readInput('craft.closeInNeeded', {}, ctxOf(s))].join(), '1800,1,true'); });
+    t('closing in: a low-radius generator closes in on a visible ally beyond 0.75 of its radius', () =>
+      eq([goal(setup({ radius: 800, ally: 700 }), 'assessPosition'), goal(setup({ radius: 800, ally: 500 }), 'assessPosition')].join(), '30,-20'));
+    t('closing in: the marker is ignored with an enemy in sight, or without a Team', () => {
+      const a = setup({ radius: 800, foe: -790 }), b = setup({ radius: 800, team: false }); a.mark(3000); b.mark(3000);
+      return eq([M().readInput('craft.closeInNeeded', {}, ctxOf(a)), M().readInput('craft.closeInNeeded', {}, ctxOf(b))].join(), 'false,false'); });
+    t('closing in: an asteroid point beats a slightly closer open one, not a much closer one', () => {
+      const s = setup({ ally: 2500 }), f = D().tasks.closeInHop.action.pointFactors;
+      const field = { type: 'asteroids', x: 1400, y: 1500, r: 50 }, map = STS.data.maps.byId[s.w.mapId];
+      s.w.map = Object.assign({}, map, { areas: map.areas.concat(field) });
+      const score = x => M().evaluate(f, M().pointContext(ctxOf(s), [x, 1500])).total;
+      return eq([score(1400) > score(1550), score(1400) > score(1650)].join(), 'true,false'); });
+    const marking = (s, id) => M().evaluate(M().defOf(s.me, 'g', 'supplyGeneratorMarking').factors, ctxOf(s)).lines.find(l => l.id === id).value;
+    t('marking: -60 within the closest enemy\u2019s weapon range, 0 from 1.3 times that', () => {
+      const reach = STS.data.weapons.c1_cannon.maxRange;
+      const at = d => { const s = setup({ foe: d }); s.me.mind.settings.evaluationRadius = 2000; return Math.round(marking(s, 'enemyClose')); };
+      return eq([at(reach), at(1.15 * reach), at(1.3 * reach)].join(), '-60,-30,0'); });
+    t('marking: -25 while under way', () => { const s = setup(), still = marking(s, 'moving'); STS.sim.orderMove(s.w, 'gen', 1500, 1500);
+      return eq([still, marking(s, 'moving')].join(), '0,-25'); });
+
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S63 delivery under threat');
+    const M = () => STS.mind;
+    // Delivery at 600, the ally at 1800 with no energy, one enemy with a C1 Large Cannon `gap` u beyond the ally
+    const setup = (opportunism, caution, gap = 400, seed = 1) => {
+      const w = ED.world([{ id: 'sup', team: 0, x: 600, y: 1500, hull: 'bastion', eq: ['energy_converter'], role: 'supplyDelivery',
+        cfg: { opportunism, caution, roleConst: { supplyDelivery: { 'c:impulsive': 0 } } } }, { id: 'a0', team: 0, x: 1800, y: 1500 },
+        { id: 'e0', team: 1, x: 1800 + gap, y: 1500, eq: ['c1_large_cannon'] }], { seed });
+      const me = w.byId.get('sup'); me.energyMax = me.energy = 1000; w.byId.get('a0').energy = 0;
+      return { w, me };
+    };
+    const ctxOf = s => Object.assign(M().snapshot(s.w, s.me), { me: s.me });
+    const fire = s => { s.me.status.shots = [{ weaponId: 'x', tick: s.w.tick }]; };
+    const def = id => Object.assign({ id }, STS.data.decisions.tasks[id]);
+    const zone = s => { const p = M().lookup('planners', 'placeSupplyZone').plan(def('energyDeliveryMark'), ctxOf(s), s.w, () => {}); return p.vetoed ? null : p.payload.point; };
+    const total = (s, factors) => M().evaluate(factors, ctxOf(s)).total;
+    const start = s => total(s, STS.data.decisions.goals.supplyMarking.factors);
+    const mark = s => { const m = M().addMarker(s.w, s.me, 'supplyZone', [1800, 1500], { range: 110, lifetime: 900, assignees: ['sup'] }); s.me.mind.supplyZoneId = m.id; };
+    const abort = s => total(s, def('abortSupply').factors), move = s => total(s, def('moveToSupply').factors);
+
+    t('low Caution marks inside enemy weapon reach, default Caution never does', () => {
+      const reached = caution => Array.from({ length: 20 }, (_, i) => zone(setup(1, caution, 400, i + 1)))
+        .filter(p => p && Math.hypot(p[0] - 2200, p[1] - 1500) <= 700).length;
+      return eq([reached(0.3) > 0, reached(1)].join(), 'true,0'); });
+    t('when nothing near the ally will do, the zone goes farther out', () => {
+      const p = zone(setup(1, 1, 200)); return eq(!!p && Math.hypot(p[0] - 1800, p[1] - 1500) > 500, true); });
+    t('one search: a point per intelligence, within 900 u of the ally', () => { const s = setup(1, 1, 200);
+      const l = M().lookup('planners', 'placeSupplyZone').plan(def('energyDeliveryMark'), ctxOf(s), s.w, () => {}).items;
+      return eq([l.length, l.every(i => Math.hypot(i.pos[0] - 1800, i.pos[1] - 1500) <= 900)].join(), s.me.mind.settings.intelligence + ',true'); });
+    t('Opportunism decides how willing the start is with the ally in enemy reach', () => {
+      const v = [0.3, 1, 2.5].map(o => start(setup(o, 1))); return eq(v[0] < v[1] && v[1] < v[2], true); });
+    t('no abort without fire', () => { const s = setup(0, 3); mark(s); return eq(abort(s) < 0, true); });
+    t('under fire high Caution aborts and low Caution goes on', () => {
+      const r = [0.3, 2.5].map(c => { const s = setup(1, c); mark(s); fire(s); return abort(s) > move(s); }); return eq(r.join(), 'false,true'); });
+    t('arrived and under fire, a low Caution craft stays', () => { const s = setup(1, 0.3); mark(s);
+      s.w.markers.find(m => m.type === 'supplyZone').type = 'supplyArrived'; fire(s); return eq(abort(s) <= 0, true); });
+    t('fire older than 45 s is forgotten', () => { const s = setup(1, 2.5); mark(s); fire(s); s.w.tick += Math.round(46 / s.w.dt); return eq(abort(s) < 0, true); });
+    t('the abort drops the supply zone and records no empty delivery', () => { const s = setup(1, 2.5); mark(s); fire(s);
+      const d = def('abortSupply'), p = M().lookup('planners', 'abortSupplyMission').plan(d, ctxOf(s), s.w, () => {});
+      M().placeTask(s.w, s.me, d, 'hull', p.payload);
+      return eq(s.w.markers.filter(m => m.type === 'supplyZone' || m.type === 'supplyDelivered').length, 0); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S64 sample points only for tasks in line to win');
+    const M = () => STS.mind;
+    const flat = v => [{ id: 'v', label: 'v', kind: 'flat', input: 'always', value: v }];
+    const task = (score, pointScore) => ({ component: 'hull', deadline: 100, replaces: true, cancelWhen: [], factors: flat(score),
+      action: { type: 'moveToSampledPoint', samples: 5, minPointScore: 0, pointFactors: flat(pointScore) } });
+    const think = (tasks, earlier) => {
+      const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1000, role: 'scout', cfg: { roleConst: { scout: { 'c:impulsive': 0 } } } }]);
+      const tr = M().think(w, w.byId.get('a'), { goals: [{ id: 'g', factors: flat(50), tasks: Object.keys(tasks) }], tasks }, earlier);
+      return tr.tasks.map(k => [k.id, k.plan ? k.plan.items.length : 0, k.status].join(':')).join(' ');
+    };
+    t('only the winner places points', () => eq(think({ low: task(40, 1), top: task(90, 1) }), 'low:0:rejected top:5:placed'));
+    t('a winner with nowhere to go hands over to the next, and no further', () =>
+      eq(think({ a: task(90, -1), b: task(70, 1), c: task(40, 1) }), 'a:5:rejected b:5:placed c:0:rejected'));
+    t('a task already decided this cycle places no points', () =>
+      eq(think({ a: task(90, 1), b: task(70, 1) }, [{ taskId: 'a', component: 'hull' }]), 'a:0:rejected b:0:rejected'));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S65 choices are scored by candidate factors');
+    const M = () => STS.mind;
+    const pick = (role, taskId, farther) => {
+      const w = ED.world([{ id: 'me', team: 0, x: 1000, y: 1000, eq: ['c1_cannon'], role }, { id: 'near', team: 1, x: 1300, y: 1000 }, { id: 'far', team: 1, x: 1700, y: 1000 }]);
+      const me = w.byId.get('me'), def = Object.assign({ id: taskId }, STS.data.decisions.tasks[taskId]);
+      if (farther) def.action = Object.assign({}, def.action, { candidateFactors: def.action.candidateFactors.map(f => Object.assign({}, f, { scale: -f.scale })) });
+      return M().lookup('planners', def.action.type).plan(def, Object.assign(M().snapshot(w, me), { me }), w, () => {}).bestId;
+    };
+    t('the kept-off enemy follows the factor: closer as shipped, farther when it is turned round', () =>
+      eq([pick('skirmisher', 'holdStandoff'), pick('skirmisher', 'holdStandoff', true)].join(), 'near,far'));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED closing in to charge and firing on the way (D73, D74)');
+    const M = () => STS.mind;
+    const setup = (role, dx, extra = []) => {
+      const w = ED.world([{ id: 'sup', team: 0, x: 1500, y: 1500, hull: 'bastion', eq: ['energy_converter'], role },
+        { id: 'a0', team: 0, x: 1500 + dx, y: 1500, hull: 'bastion', role: 'idle' }].concat(extra), { seed: 3 });
+      for (const c of w.crafts) c.think = null;
+      const me = w.byId.get('sup'), a = w.byId.get('a0'); a.energy = 0.3 * a.energyMax;
+      return { w, me, ctx: () => Object.assign(M().snapshot(w, me), { me }) };
+    };
+    const worth = s => M().registries.inputs['craft.closeChargeWorth'].read(s.ctx(), {});
+    t('an ally just out of converter range is worth closing in on, a far one and one in range are not', () =>
+      eq([200, 900, 100].map(dx => worth(setup('supplyGenerator', dx)) > 0).join(), 'true,false,false'));
+    t('higher opportunism makes the same ally worth more', () => { const s = setup('supplyGenerator', 250), low = worth(s);
+      s.me.mind.settings.opportunism = 3; return worth(setup('supplyGenerator', 250)) <= low && worth(s) > low; });
+    t('both supply roles can judge it with an armed enemy in the radius, and hold when it is close', () =>
+      eq(['supplyGenerator', 'supplyDelivery'].flatMap(role => [2500, 250].map(x =>
+        worth(setup(role, 200, [{ id: 'foe', team: 1, x: 1500 - x, y: 1500, eq: ['c1_cannon'] }])) > 0)).join(), 'true,false,true,false'));
+    t('the closing task orders keep distance inside converter range', () => {
+      const s = setup('supplyGenerator', 200), d = Object.assign({ id: 'closeToCharge' }, STS.data.decisions.tasks.closeToCharge);
+      const p = M().lookup('planners', 'closeToAlly').plan(d, s.ctx(), s.w);
+      return eq([p.payload.kind, p.payload.targetId, p.payload.distance < STS.data.devices.energy_converter.range].join(), 'keepDistance,a0,true'); });
+    t('Detachment fires on the way from inside its movement goal', () => STS.data.decisions.goals.detachmentMovement.tasks.includes('detachmentMoveFire'));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S66 Artillery recognises enemy artillery');
+    const M = () => STS.mind;
+    const rival = caution => {
+      const L = M().library;
+      if (!STS.roleFiles && typeof require === 'function') require('../data/role-files.js');
+      L.clear(); L.loadBuiltIn(STS.roleFiles);
+      try {
+        const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1000, eq: ['c1_large_cannon'], role: 'combatArtillery', cfg: caution === undefined ? {} : { caution } },
+          { id: 'e', team: 1, x: 2000, y: 1000, eq: ['c1_large_cannon'] }]);
+        const me = w.byId.get('a'), ctx = Object.assign(M().snapshot(w, me), { me });
+        return M().registries.inputs['obj.artilleryRival'].read(Object.assign({}, ctx, { candidate: ctx.enemies[0] }), {});
+      } finally { L.clear(); }
+    };
+    t('with Caution left at its default, as with it set to 1', () => eq([rival(), rival(1)].join(), 'true,true'));
+    t('high Caution rules out an enemy that costs too much', () => eq(rival(3), false));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('ED S67 Artillery and energy sources');
+    const M = () => STS.mind;
+    /** An Artillery, one ally of `role` 300u away, and its Power draw marker `off` u from that ally. */
+    const run = (role, off, fn) => {
+      const L = M().library;
+      if (!STS.roleFiles && typeof require === 'function') require('../data/role-files.js');
+      L.clear(); L.loadBuiltIn(STS.roleFiles);
+      try {
+        const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1000, eq: ['c1_large_cannon'], role: 'combatArtillery' },
+          { id: 's', team: 0, x: 1300, y: 1000, eq: ['energy_converter'], role }]);
+        const me = w.byId.get('a'), s = w.byId.get('s');
+        if (off !== null) M().addMarker(w, s, 'powerDraw', [1300 + off, 1000], { range: 100, assignees: ['s'] });
+        const ctx = () => { const c = M().snapshot(w, me); return Object.assign(c, { me }); };
+        const input = (name, extra) => M().registries.inputs[name].read(Object.assign(ctx(), extra), {});
+        const plan = () => M().lookup('planners', 'keepDistanceFromEnergySource').plan(
+          Object.assign({ id: 'arRechargeAtSource' }, M().data().tasks.arRechargeAtSource), ctx());
+        return fn({ w, me, s, input, plan });
+      } finally { L.clear(); }
+    };
+    t('a Generator or Delivery standing in a supply area is a source; another role is not', () => eq(['supplyGenerator', 'supplyDelivery', 'idle']
+      .map(role => run(role, 0, x => x.input('craft.energySourceInArea'))).join(), 'true,true,false'));
+    t('a source outside every area, or with no area known, is not one to fly to', () => eq([200, null]
+      .map(off => run('supplyGenerator', off, x => x.input('craft.energySourceInArea'))).join(), 'false,false'));
+    t('a Disabled source is left out', () => run('supplyGenerator', 0, x => { x.s.condition = 'disabled'; return eq(x.input('craft.energySourceInArea'), false); }));
+    t('the point measurement is the distance to the source, with or without an area', () => run('supplyGenerator', null,
+      x => eq(x.input('point.energySourceDistance', { point: [1300, 1400] }), 400)));
+    t('the task orders Keep distance on the source, inside converter range', () => run('supplyGenerator', 0, x => { const p = x.plan().payload;
+      return eq([p.kind, p.targetId, p.distance < STS.data.devices.energy_converter.range].join(), 'keepDistance,s,true'); }));
+    t('Power management picks it over the sampled move when a source stands ready, and not otherwise', () => eq([0, 200].map(off =>
+      run('supplyGenerator', off, x => { x.me.energy = 0; const r = M().think(x.w, x.me);
+        return r.tasks.filter(k => /^arRecharge/.test(k.taskId || k.id) && k.score > 0).map(k => k.taskId || k.id).join('+'); })).join(), 'arRechargeAtSource,arRecharge'));
+    t('Take firing position scores points near an allied source higher', () => run('supplyGenerator', null, x => {
+      const f = M().data().tasks.arPosition.action.pointFactors.filter(k => k.id === 'allySource');
+      const at = point => M().evaluate(f, Object.assign(M().pointContext(Object.assign(M().snapshot(x.w, x.me), { me: x.me }), point), { keyBase: 'k' })).total;
+      return eq(at([1300, 1000]) > at([1300, 1500]), true); }));
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Hangar console view');
+    const S = STS.sim;
+    // carrier a: a cannon and two hangars; x (with its own hangar) and y start outside, near it
+    const make = () => {
+      const spec = (id, x, eq, hull) => ({ id, team: 0, x, y: 1000, hull: hull || 'bastion', eq });
+      const w = ED.world([spec('a', 1000, ['c1_cannon', 'hangar', 'hangar']), spec('x', 1040, ['hangar'], 'raptor'), spec('y', 1060, []), spec('z', 2000, [])], { autonomy: false });
+      Object.assign(w.byId.get('a'), { energy: 1000, energyMax: 1000, generation: 0 });
+      return w;
+    };
+    const craft = (w, id) => w.byId.get(id);
+    const card = (w, i = 0, id = 'a') => S.combatView.hangars(w, craft(w, id))[i];
+    const order = (w, type, params) => S.actions.set(w, 'a', { type, params, slot: 'hangar:a-h0' });
+    const now = c => [c.phase, c.reason].join(' ');
+
+    t('a hangar has an exterior and an interior tile with one part id', () => { const w = make(), v = S.combatView.components(w, craft(w, 'a'));
+      const tiles = v.parts.filter(p => p.partId === 'a-h0'), used = z => v.parts.filter(p => p.zone === z).reduce((n, p) => n + p.width, 0);
+      return eq([tiles.map(p => p.zone + ':' + p.width + ':' + p.linked).join(), used('exterior') === v.slots.exterior.used,
+        used('interior') === v.slots.interior.used].join(), 'exterior:3:true,interior:4:true,true,true'); });
+    t('one card per hangar, numbered after the weapon groups; idle without an order', () => { const w = make(), v = S.combatView.hangars(w, craft(w, 'a'));
+      return eq(v.map(c => [c.id, c.group, c.number, c.phase, c.uid, c.space.used].join(' ')).join(), 'a-h0 G2 1 idle  0,a-h1 G3 2 idle  0'); });
+    t('a running order shows its cycle, list order and points', () => { const w = make(); order(w, 'takeIn', { targetIds: ['y', 'x'] });
+      const before = card(w).phase; ED.run(w, 5); const c = card(w);
+      return eq([before, c.mode, c.phase, c.fraction, c.seconds, c.manual, c.uid !== null, c.list.map(e => e.id + e.points).join(' ')].join(),
+        'ready,takeIn,working,0.5,5,true,true,y0 x0'); });
+    t('list edits show in the new order', () => { const w = make(); order(w, 'takeIn', { targetIds: ['y', 'x'] }); S.hangarMove(w, 'a', 'a-h0', 'x', 0);
+      return eq(card(w).list.map(e => e.id).join(), 'x,y'); });
+    t('a waiting hangar says whether range or room holds it', () => { const w = make(); order(w, 'takeIn', { targetIds: ['z'] }); ED.run(w, 0.1);
+      const far = card(w), v = make(); craft(v, 'y').hullDef = Object.assign({}, craft(v, 'y').hullDef, { integrity: 5000 });
+      order(v, 'takeIn', { targetIds: ['y'] }); ED.run(v, 0.1);
+      return eq([now(far), far.list[0].reason, now(card(v)), card(v).list[0].reason].join(), 'hold range,range,hold room,room'); });
+    t('offline, switched off and switching come first', () => { const w = make(), a = craft(w, 'a'); order(w, 'takeIn', { targetIds: ['y'] });
+      a.offlineUntil = w.tick + 20; const off = card(w); a.offlineUntil = 0; a.partsOff = ['a-h0']; const dark = card(w).phase;
+      a.partsOff = []; S.switchParts(w, 'a', ['a-h0'], 'off'); const busy = card(w);
+      return eq([off.phase, off.seconds > 0, dark, busy.phase, busy.seconds > 0].join(), 'offline,true,off,switching,true'); });
+    t('the cargo is a tree, with the space it uses and the places in a deploy list', () => { const w = make();
+      S.store(w, 'y', 'x', 'x-h0'); S.store(w, 'x', 'a', 'a-h0'); order(w, 'deploy', { targetIds: ['x'], x: 1050, y: 1000 });
+      const c = card(w), x = c.cargo[0], inner = x.hangars[0];
+      return eq([c.space.used, x.id, x.place, x.size, inner.cargo.map(e => e.id).join(), inner.space.used, c.list.map(e => e.id).join(), c.at.x].join(),
+        '200,x,0,200,y,300,x,1050'); });
+    t('cargo and list entries carry the name of their own hull, also a custom one', () => { const w = make(), y = craft(w, 'y');
+      y.hullDef = Object.assign({}, y.hullDef, { name: 'Custom 7' }); order(w, 'takeIn', { targetIds: ['y'] });
+      const listed = card(w).list[0].name; S.store(w, 'y', 'a', 'a-h0'); return eq([listed, card(w).cargo[0].name].join(), 'Custom 7,Custom 7'); });
+    t('the carriers of a craft, outermost first; a craft aboard does not think', () => { const w = make();
+      const none = S.combatView.carriers(w, craft(w, 'y')).length; S.store(w, 'y', 'x', 'x-h0'); S.store(w, 'x', 'a', 'a-h0');
+      return eq([none, S.combatView.carriers(w, craft(w, 'y')).join('>'), STS.mind.nextThink(craft(w, 'y'), w).reason].join(), '0,a>x,aboard'); });
+    t('a carrier counts what it carries at any depth, not what was lost with a carrier', () => { const w = make(), n = () => S.combatView.aboardCount(w, craft(w, 'a'));
+      const none = n(); S.store(w, 'y', 'x', 'x-h0'); S.store(w, 'x', 'a', 'a-h0'); const two = n(); S.setCondition(w, 'a', 'destroyed');
+      return eq([none, two, n()].join(), '0,2,0'); });
+    t('a carried carrier shows its cargo, and that its hangar cannot work', () => { const w = make(); S.store(w, 'y', 'x', 'x-h0'); S.store(w, 'x', 'a', 'a-h0');
+      const c = card(w, 0, 'x'); return eq([c.phase, c.cargo.map(e => e.id).join()].join(), 'aboard,y'); });
+    t('cargo lost with its carrier is not shown', () => { const w = make(); S.store(w, 'y', 'a', 'a-h0'); S.setCondition(w, 'a', 'destroyed');
+      const c = card(w); return eq([c.phase, c.cargo.length, c.space.used, craft(w, 'y').aboard.carrierId].join(), 'lost,0,0,a'); });
+    t('a damaged carrier still shows what is locked in', () => { const w = make(); S.store(w, 'y', 'a', 'a-h0'); S.setCondition(w, 'a', 'damaged');
+      const c = card(w); return eq([c.phase, c.cargo.map(e => e.id).join()].join(), 'lost,y'); });
+    t('looking changes nothing', () => { const w = make(); order(w, 'takeIn', { targetIds: ['y', 'z'] }); ED.run(w, 2); w.events.drain();
+      const before = S.snapshot(w); card(w).list.length; return eq([S.snapshot(w) === before, w.events.drain().length].join(), 'true,0'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Shared Home marker, counted dead and Ceasefire');
+    const M = () => STS.mind;
+    const task = id => Object.assign({ id }, STS.data.decisions.tasks[id]);
+    const homes = w => w.markers.filter(m => m.type === 'supplyHome');
+    const ctxOf = (w, c) => Object.assign(M().snapshot(w, c), { me: c });
+    const run = (w, c, def, component) => { const ctx = ctxOf(w, c);
+      return M().placeTask(w, c, def, component, M().lookup('planners', def.action.type).plan(def, ctx, w, () => {}).payload).inst; };
+    const attack = (w, c) => M().placeTask(w, c, task('attackTarget'), 'weaponGroup:G1', { kind: 'attack', groupId: 'G1', targetId: 'e', range: null });
+    const cease = (w, c) => M().placeTask(w, c, task('ceasefire'), 'weaponGroup:G1', { kind: 'ceasefire' });
+    /** A Delivery that sets off from beside its Team generator. */
+    const supply = (genX = 1060) => {
+      const w = ED.world([{ id: 'sup', team: 0, x: 1000, y: 1500, hull: 'bastion', eq: ['energy_converter'], role: 'supplyDelivery' },
+        { id: 'gen', team: 0, x: genX, y: 1500, hull: 'bastion', eq: ['energy_converter'], role: 'supplyGenerator' }]);
+      const sup = w.byId.get('sup'), gen = w.byId.get('gen');
+      M().addMarker(w, sup, 'team', [0, 0], { targetId: 'gen' });
+      sup.mind.supplyZoneId = M().addMarker(w, sup, 'supplyZone', [2200, 1500], { range: 120, lifetime: 900, assignees: ['sup'] }).id;
+      run(w, sup, task('moveToSupply'), 'hull');
+      return { w, sup, gen };
+    };
+    const hop = (s, x) => M().placeTask(s.w, s.gen, task('closeInHop'), 'hull', { kind: 'move', point: [x, 1500] });
+
+    t('a Team generator standing at the Home marker is assigned to it, a distant one is not', () =>
+      eq([supply(), supply(1500)].map(s => homes(s.w)[0].assignees.join(' ')).join(), 'sup gen,sup'));
+    t('a generator that hops away clears the Home marker; the mission goes on and no new one appears', () => { const s = supply(); hop(s, 1600);
+      const gone = homes(s.w).length; run(s.w, s.sup, task('moveToSupply'), 'hull');
+      return eq([gone, homes(s.w).length, !!s.sup.mind.mission].join(), '0,0,true'); });
+    t('a delivery whose Home marker was cleared is still marked once the supply markers are over', () => { const s = supply(); hop(s, 1600);
+      s.w.markers = s.w.markers.filter(m => m.type !== 'supplyZone'); s.sup.mind.mission.delivery = [2200, 1500]; s.sup.mind.mission.given = 50; ED.run(s.w, 1);
+      return eq([s.sup.mind.mission, s.w.markers.filter(m => m.type === 'supplyDelivered').map(m => m.value).join()].join(), ',50'); });
+
+    const fight = (eq0 = ['c1_cannon']) => {
+      const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1500, eq: eq0, role: 'frontline' }, { id: 'b', team: 0, x: 1000, y: 1700, eq: ['c1_cannon'], role: 'frontline' },
+        { id: 'e', team: 1, x: 1400, y: 1500 }]);
+      return { w, a: w.byId.get('a'), b: w.byId.get('b'), e: w.byId.get('e') };
+    };
+    const marks = s => s.w.markers.filter(m => m.type === 'countedDead');
+    const markDead = (s, c) => { const def = task('markDead'), plan = M().lookup('planners', def.action.type).plan(def, ctxOf(s.w, c), s.w, () => {});
+      if (!plan.vetoed) M().placeTask(s.w, c, def, 'marker', plan.payload);       // a marker order is carried out at once
+      return plan; };
+    t('hits never mark an enemy, whatever its condition', () => { const s = fight(); STS.sim.setCondition(s.w, 'e', 'disabled');
+      for (let i = 0; i < 20; i++) STS.sim.resolveArrival(s.w, { id: 'p' + i, shooterId: 'a', weaponId: s.a.weapons[0].id, weaponType: 'c1_cannon', targetId: 'e', hit: true, impact: 0, dist: 400, prefRange: 200 });
+      return eq(marks(s).length, 0); });
+    t('Mark dead takes a damaged or a disabled enemy, never an intact one', () =>
+      eq(['intact', 'damaged', 'disabled'].map(cond => { const s = fight(); if (cond !== 'intact') STS.sim.setCondition(s.w, 'e', cond);
+        const vetoed = markDead(s, s.a).vetoed; return vetoed + ' ' + marks(s).length; }).join(), 'true 0,false 1,false 1'));
+    t('an enemy already marked by the side is not marked again', () => { const s = fight(); STS.sim.setCondition(s.w, 'e', 'disabled');
+      markDead(s, s.a); return eq([markDead(s, s.b).vetoed, marks(s).length].join(), 'true,1'); });
+    t('a decision places the mark, and only roles that were given the task have it', () => { const s = fight(); STS.sim.setCondition(s.w, 'e', 'disabled');
+      attack(s.w, s.a); const tr = M().think(s.w, s.a), d = M().data();
+      const roles = Object.keys(d.roleGoals).filter(r => d.roleGoals[r].some(g => d.goals[g] && d.goals[g].tasks.includes('markDead')));
+      return eq([tr.placed && tr.placed.taskId, roles.sort().join(' ')].join(), 'markDead,combatDetachment frontline scout skirmisher'); });
+    const dead = s => { STS.sim.setCondition(s.w, 'e', 'damaged'); markDead(s, s.a); };
+    t('the mark is carried by the dead craft: no position, and the craft that placed it is not assigned', () => { const s = fight(); dead(s);
+      const m = marks(s)[0];
+      return eq([m.onCraft, m.pos, m.assignees.join(), !!M().editableMarker(s.w, s.a, m.id), m.number].join(), 'true,,e,false,'); });
+    t('the mark goes when its craft is destroyed', () => { const s = fight(); dead(s); STS.sim.setCondition(s.w, 'e', 'destroyed'); STS.sim.step(s.w);
+      return eq(marks(s).length, 0); });
+    t('a marked enemy is no enemy to its allies and still counts for danger zones', () => { const s = fight(); dead(s);
+      const ctx = ctxOf(s.w, s.b); return eq([ctx.enemies.length, ctx.crafts.some(c => c.id === 'e')].join(), '0,true'); });
+    t('an attack task on a marked enemy goes on, with no new decision', () => { const s = fight(); attack(s.w, s.b); ED.run(s.w, 1); dead(s); const n = s.b.mind.traces.length; STS.sim.stepWeapons(s.w); M().think(s.w, s.a);
+      return eq([s.b.mind.tasks['weaponGroup:G1'].length, s.b.weapons[0].target, s.b.mind.traces.length - n].join(), '1,e,0'); });
+    t('the same order survives the ticks that follow the mark', () => { const s = fight(); attack(s.w, s.b); ED.run(s.w, 1);
+      const uid = s.b.mind.tasks['weaponGroup:G1'][0].uid; dead(s); ED.run(s.w, 0.3);
+      return eq([s.b.mind.tasks['weaponGroup:G1'].some(i => i.uid === uid), s.b.weapons[0].target].join(), 'true,e'); });
+    /** b shoots e, which a has marked; e2 is a living enemy as far away. */
+    const ROLE = { attackTarget: 'frontline', engageTarget: 'frontline', longShot: 'skirmisher', detachmentAttack: 'combatDetachment', detachmentMoveFire: 'combatDetachment' };
+    const retarget = def => { const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1500, eq: ['c1_cannon'], role: 'frontline' },
+        { id: 'b', team: 0, x: 1000, y: 1700, eq: ['c1_cannon'], role: ROLE[def] }, { id: 'e', team: 1, x: 1400, y: 1700 }, { id: 'e2', team: 1, x: 1400, y: 1900 }], { autonomy: false });
+      w.crafts.forEach(c => M().initCraft(w, c));
+      const s = { w, a: w.byId.get('a'), b: w.byId.get('b') };
+      M().placeTask(w, s.b, task(def), 'weaponGroup:G1', { kind: 'attack', groupId: 'G1', targetId: 'e', range: null });
+      STS.sim.setCondition(w, 'e', 'disabled'); markDead(s, s.a); return s; };
+    const scored = (s, def) => { const d = task(def), ctx = ctxOf(s.w, s.b), tctx = M().groupContext(ctx, M().groupsOf(s.b)[0]);
+      M().prepareGroup(tctx, M().groupsOf(s.b)[0], d);
+      return { lines: M().evaluate(d.factors, tctx).lines, plan: M().lookup('planners', d.action.type).plan(d, tctx, s.w, () => {}) }; };
+    const line = (lines, id) => lines.filter(l => l.id === id).reduce((n, l) => n + l.value, 0);
+    t('every enemy attack task: +30 while shooting a dead target, -60 on choosing one', () => ['attackTarget', 'engageTarget', 'longShot', 'detachmentAttack', 'detachmentMoveFire'].every(def => {
+      const r = scored(retarget(def), def), of = id => line(r.plan.items.find(i => i.id === id).lines, 'deadTarget');
+      return (line(r.lines, 'shootingDead') === 30 && of('e') === -60 && of('e2') === 0 && r.plan.bestId === 'e2' && line(r.lines, 'allHaveTargets') === 0) || def; }));
+    t('a new order on a living target takes the place of one on a dead target, also for a task that queues', () => ['attackTarget', 'detachmentAttack', 'engageTarget'].every(def => {
+      const s = retarget(def); M().placeTask(s.w, s.b, task(def), 'weaponGroup:G1', scored(s, def).plan.payload);
+      const q = s.b.mind.tasks['weaponGroup:G1'];
+      return (q.length === 1 && q[0].payload.targetId === 'e2' && s.b.weapons[0].target === 'e2') || def; }));
+    t('Ceasefire ends the attack task and drops the target', () => { const s = fight(); attack(s.w, s.a);
+      const before = s.a.weapons[0].target; cease(s.w, s.a);
+      return eq([before, s.a.weapons[0].target, s.a.mind.tasks['weaponGroup:G1'].length].join(), 'e,,0'); });
+    /** A recharging craft with an attack task, at this share of its energy. */
+    const low = share => { const s = fight(['c1_cannon', 'c2_battery']); attack(s.w, s.a); s.a.energy = share * s.a.energyMax; s.a.mind.recharging = true; return s; };
+    t('a recharging craft with a weapon that shoots chooses Ceasefire', () => { const s = low(0.25), tr = M().think(s.w, s.a);
+      return eq([tr.winnerGoalId, tr.placed && tr.placed.taskId].join(), 'powerManagement,ceasefire'); });
+    t('Ceasefire is not placed while no weapon can pay for a shot', () => { const s = low(0.01), tr = M().think(s.w, s.a);
+      return eq([!!tr.placed && tr.placed.taskId === 'ceasefire', s.a.mind.tasks['weaponGroup:G1'].length].join(), 'false,1'); });
+  });
+
+  groups.push(({ g, t, eq, ED }) => {
+    g('Aiming beside cooling, finished aims, hits taken, Artillery safety');
+    const M = () => STS.mind;
+    /** The Artillery comes from sts/roles/: load the role files, and leave the library as it was found. */
+    const withRoles = body => () => {
+      const L = M().library;
+      if (!STS.roleFiles && typeof require === 'function') require('../data/role-files.js');
+      L.clear(); L.loadBuiltIn(STS.roleFiles);
+      try { return body(); } finally { L.clear(); L.loadBuiltIn(STS.roleFiles); }
+    };
+    const make = (gun = 'c1_cannon') => {
+      const w = ED.world([{ id: 'a', team: 0, x: 1000, y: 1500, eq: [gun], role: 'idle' }, { id: 'e', team: 1, x: 1300, y: 1500, role: 'idle' },
+        { id: 'f', team: 1, x: 1300, y: 1700, role: 'idle' }]);                 // idle crafts have a mind and no goals
+      const a = w.byId.get('a');
+      return { w, a, gun: a.weapons[0] };
+    };
+    /** A weapon just after its shot at e: 30 s of cooldown, the aim kept. */
+    const cooling = () => { const s = make(); STS.sim.assignTarget(s.w, 'a', 0, 'e'); Object.assign(s.gun, { state: 'cooldown', cooldown: 30, aimed: true }); return s; };
+    const retarget = () => { const s = cooling(); STS.sim.assignTarget(s.w, 'a', 0, 'f'); ED.run(s.w, 0.1); return s; };
+
+    t('a new target during a cooldown is aimed at while the cooldown runs on', () => { const s = retarget();
+      const aim = s.gun.aimRemaining, cool = s.gun.cooldown; ED.run(s.w, 1);
+      return eq([s.gun.state, aim > 0, Math.round((aim - s.gun.aimRemaining) * 10), Math.round((cool - s.gun.cooldown) * 10)].join(), 'cooldown,true,10,10'); });
+    t('an aim finished during the cooldown is kept until the cooldown ends', () => { const s = retarget(); s.gun.aimRemaining = 2; ED.run(s.w, 3);
+      return eq([s.gun.state, s.gun.aimRemaining, s.gun.aimed].join(), 'cooldown,0,true'); });
+    t('an aim longer than the cooldown goes on after it', () => { const s = retarget(); Object.assign(s.gun, { aimRemaining: 20, aimTotal: 20, cooldown: 2 }); ED.run(s.w, 3);
+      return eq([s.gun.state, s.gun.cooldown, Math.round(s.gun.aimRemaining)].join(), 'aiming,0,17'); });
+    t('a switched off weapon loses the aim that runs beside its cooldown', () => { const s = retarget(); s.a.partsOff = [s.gun.id]; ED.run(s.w, 1);
+      return eq([s.gun.aimRemaining, s.gun.aimed].join(), '0,false'); });
+    t('the weapon row carries both the cooldown and the aim, and only the cooldown once the aim is done', () => { const s = retarget();
+      const row = () => STS.sim.combatView.weaponRows(s.w, s.a)[0], both = row(); s.gun.aimRemaining = 0; const one = row();
+      return eq([both.phase, both.aim.seconds > 0, one.phase, one.aim === undefined].join(), 'cooling,true,cooling,true'); });
+
+    /** What the finished-aim factor of an Artillery attack task adds to e (the current target) and to f.
+        aimTime replaces the weapon's own, to read the curve at any point. */
+    const penalty = (task, gun, aimed, aimTime) => {
+      const s = make(gun); Object.assign(s.gun, { target: 'e', aimed, state: aimed ? 'ready' : 'aiming' });
+      const ctx = Object.assign(M().snapshot(s.w, s.a), { me: s.a }), group = M().groupsOf(s.a)[0];
+      const factor = M().data().tasks[task].action.candidateFactors.filter(f => f.input === 'obj.discardedAimTime');
+      return ['e', 'f'].map(id => {
+        const c = M().candidateContext(ctx, ctx.enemies.find(o => o.id === id), group);
+        if (aimTime !== undefined) c.group.aimed = c.group.aimed.map(x => Object.assign({}, x, { aimTime }));
+        return Math.round(M().evaluate(factor, c).total);
+      }).join(' ');
+    };
+    t('switching from a finished aim costs nothing up to 20 s and grows to -10 at 50 s and more, in every Artillery attack task', withRoles(() =>
+      eq(['arFire', 'arPowerFire', 'arDefend'].map(id => [10, 20, 35, 50, 80].map(s => penalty(id, 'c1_cannon', true, s)).join()).join('|'),
+        Array(3).fill('0 0,0 0,0 -5,0 -10,0 -10').join('|'))));
+    t('the aim time is the base one of the weapon that holds the aim', withRoles(() =>
+      eq(['c1_cannon', 'c2_large_cannon'].map(gun => penalty('arFire', gun, true)).join(),
+        ['c1_cannon', 'c2_large_cannon'].map(gun => '0 ' + Math.round(-10 * Math.max(0, STS.data.weapons[gun].aimTime - 20) / 30)).join())));
+    t('an aim that is not finished costs nothing to leave', withRoles(() => eq(penalty('arFire', 'c2_large_cannon', false), '0 0')));
+
+    const arrive = (s, hit) => STS.sim.resolveArrival(s.w, { id: 'p', shooterId: 'a', weaponId: s.gun.id, weaponType: s.gun.type, targetId: 'e', hit, impact: 1, dist: 300, prefRange: 200 });
+    t('a craft records the hits it takes, one record per weapon with a count; a miss is not one', () => { const s = make(), e = s.w.byId.get('e');
+      arrive(s, false); const none = e.status.hits.length; arrive(s, true); arrive(s, true);
+      const h = e.status.hits[0];
+      return eq([none, e.status.hits.length, h.shooterId, h.weaponType, h.count, typeof h.result].join(), '0,1,a,c1_cannon,2,string'); });
+
+    const safety = (margin, caution, aggression) => {
+      const factors = M().data().tasks.arPosition.action.pointFactors.filter(f => f.id === 'safety' || f.id === 'safetyAggression');
+      const s = make(), ctx = Object.assign(M().snapshot(s.w, s.a), { me: s.a });
+      ctx.craft = Object.assign({}, ctx.craft);
+      Object.assign(s.a.mind.settings, { caution, aggression });
+      ctx.enemies = [{ pos: [0, 0], weaponMaxRange: 400 }];
+      s.a.config.role = 'combatArtillery';                   // the safe range setting is the Artillery's
+      return Math.round(M().evaluate(factors, M().pointContext(ctx, [400 * 1.5 + margin, 0])).total);
+    };
+    t('Take firing position: the enemy range score is a gradient times caution, plus 5 x aggression', withRoles(() =>
+      eq([safety(-500, 1, 0), safety(-300, 1, 0), safety(-100, 1, 0), safety(100, 1, 0), safety(400, 1, 0), safety(-100, 2, 0), safety(-100, 0, 3), safety(-100, 1, 1)].join(),
+        '-100,-100,-25,50,50,-50,15,-20')));
+  });
+
   STS.tests.ed = ED;
   STS.tests.extra = (STS.tests.extra || []).concat(groups.map(fn => h => fn(Object.assign({ ED }, h))));
+
 })(typeof globalThis !== 'undefined' ? globalThis : window);

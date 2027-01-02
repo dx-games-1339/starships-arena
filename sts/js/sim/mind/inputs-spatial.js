@@ -1,5 +1,4 @@
-/* Inputs about sample points, target candidates and weapon groups, and the contexts that carry them (plan step S24; demo pointContext,
-   segmentDist, INPUTS). Pure: derived contexts are copies, the base ctx is never changed. */
+/* Inputs about sample points, target candidates and weapon groups, and the contexts that carry them. Pure: derived contexts are copies, the base ctx is never changed. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, mind = STS.mind, sim = STS.sim;
@@ -15,21 +14,30 @@
 
   const pointContext = (ctx, p) => Object.assign({}, ctx, { point: p, distPointToRef: ctx.ref ? dist(p, ctx.ref.pos) : null });
 
-  /** Hit chance, 0 to 1, of one group on a ship (view or live craft). A converter cannot miss. */
+  /** The weapons of a group that can fire; all of them when none can. */
+  function ready(craft, group) {
+    const usable = group.devices.filter(w => sim.weaponUsable(craft, w));
+    return usable.length ? usable : group.devices;
+  }
+  /** Hit chance, 0 to 1, of one group on a ship (view or live craft): that of its best weapon. A converter cannot miss. */
   function chanceOf(ctx, group, id) {
     if (group.kind !== 'weapon') return 1;
     const world = ctx.world;
-    return sim.shotOdds(world, world.byId.get(ctx.craft.id), group.weapon, world.byId.get(id)).chance / 100;   // math
+    const craft = world.byId.get(ctx.craft.id), target = world.byId.get(id);
+    return Math.max(...ready(craft, group).map(w => sim.shotOdds(world, craft, w, target).chance)) / 100;   // math
   }
   /** ctx for one weapon or converter group (an entry of mind.groupsOf). */
   function groupContext(ctx, group) {
-    const craft = ctx.world.byId.get(ctx.craft.id), device = group.weapon || group.conv;
-    const target = group.kind === 'weapon' ? sim.enemyTarget(ctx.world, craft, device) : device.target;   // converters feed allies
+    const craft = ctx.world.byId.get(ctx.craft.id);
+    const target = group.kind === 'weapon' ? group.devices.map(w => sim.enemyTarget(ctx.world, craft, w)).find(t => t != null) ?? null
+      : group.conv.target;                                                              // converters feed allies
     const queue = craft.mind.tasks['weaponGroup:' + group.id] || [];
     return Object.assign({}, ctx, { group: { id: group.id, kind: group.kind, target,
+      aimed: group.kind === 'weapon' ? ready(craft, group).filter(w => w.target != null && (w.aimed || w.state === 'ready' || w.state === 'charging'))
+        .map(w => ({ target: w.target, aimTime: STS.rules.weaponDef(w).aimTime })) : [],
       queuedTargets: queue.map(t => t.payload && t.payload.targetId).filter(id => id != null),
-      allFiring: group.kind === 'weapon' && target != null && (device.state === 'aiming' || device.state === 'cooldown'),
-      hasPoweredWeapon: sim.weaponUsable(craft, device),
+      allFiring: group.kind === 'weapon' && target != null && ready(craft, group).every(w => w.state === 'aiming' || w.state === 'charging' || w.state === 'cooldown'),
+      hasPoweredWeapon: group.devices.some(d => sim.weaponUsable(craft, d)),
       hitChance: target != null && ctx.world.byId.has(target) ? chanceOf(ctx, group, target) : 0,
       hitChanceOn: cand => chanceOf(ctx, group, cand.id) } });
   }
@@ -47,7 +55,11 @@
     'point.pathEnemyDistance': number(ctx => nearest(ctx, e => segmentDist(ctx.craft.pos, ctx.point, e.pos))),
     'point.allyCentroidDistance': number(ctx => ctx.allyCentroid ? dist(ctx.point, ctx.allyCentroid) : null),
     'obj.distance': number(ctx => ctx.distToCandidate),
+    // the longest base aim time among the finished aims that taking this candidate would throw away
+    'obj.discardedAimTime': number(ctx => Math.max(0, ...(ctx.group ? ctx.group.aimed : []).filter(a => a.target !== ctx.candidate.id).map(a => a.aimTime))),
     'obj.hullCost': number(ctx => ctx.candidate.hullCost),
+    'obj.shipCost': number(ctx => ctx.candidate.cost),
+    'obj.transferRate': number(ctx => ctx.candidate.transferRate ?? null),        // only a converter has one
     'obj.hitChanceFromMe': number(ctx => ctx.group.hitChanceOn(ctx.candidate)),
     'obj.shotMeWithin': bool((ctx, args) => ctx.candidate.shotUsWithin(args.window)),
     'obj.shotAlliesWithin': bool((ctx, args) => ctx.candidate.shotAlliesWithin(args.window)),
@@ -56,7 +68,7 @@
     'group.hasTarget': bool(ctx => ctx.group.target != null),
     'group.hitChance': number(ctx => ctx.group.hitChance),
     'group.allFiring': bool(ctx => ctx.group.allFiring),
-    'group.bestTargetOrdered': bool(ctx => !!ctx.bestTargetOrdered),                     // plan step S28 sets it
+    'group.bestTargetOrdered': bool(ctx => !!ctx.bestTargetOrdered),                     // set by the attack planner
     'group.hasPoweredWeapon': bool(ctx => ctx.group.hasPoweredWeapon),
   });
   mind.registerSets({ dangerZonesContainingPoint: ctx => ctx.crafts.filter(o => dist(ctx.point, o.pos) <= o.dangerLarge) });   // own zone excluded (D19)

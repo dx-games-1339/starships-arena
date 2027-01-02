@@ -1,4 +1,4 @@
-# Energy budget sheet (S16)
+# Energy budget sheet
 
 From `node tools/balance.js budget`. No game numbers were changed. Assumptions: the craft stands still and is not hit (so no shield recharge cost); full fire is every weapon that can pay its shot, on average aim time plus cooldown, treated as a continuous drain; "full fire to 30%" starts full; "30% to 65%" is without firing. The loadouts are `sheetLoadouts` in `catalog.js`.
 
@@ -21,4 +21,3 @@ From `node tools/balance.js budget`. No game numbers were changed. Assumptions: 
 | raptor: c2_large_cannon, c2_battery, c1_reactor, c1_battery | 1435 | 0.35 | 0.2 / 0.35 | 0.01 (0.52) | 131 s | 3348 s |
 | bastion: c1_cannon, c1_cannon, c1_shield, c1_shield, c1_reactor, c1_reactor, c1_battery, c1_battery | 350 | 0.7 | 0.4 / 0.6 | 1.12 (4) | 320 s | 408 s |
 | bastion: c2_small_cannon, c2_small_cannon, c2_small_cannon, c2_small_cannon, c2_reactor, c2_battery, c1_reactor | 1345 | 4.35 | 0.4 / 0.6 | 3.39 (18.46) | 54 s | 119 s |
-| bastion: c2_large_cannon, c2_large_cannon, c2_reactor, medium_battery_array | 1740 | 4 | 0.4 / 0.6 | 0.24 (1.04) | 101 s | 169 s |

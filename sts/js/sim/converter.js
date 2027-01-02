@@ -1,5 +1,5 @@
-/* Energy Converter (plan step S13; spec 2.6): moves energy from its craft to another craft (the planners pick allies; an order
-   can name any craft, plan step S44d). Pure: no DOM, no random numbers. */
+/* Energy Converter (spec 8.12): moves energy from its craft to another craft (the planners pick allies; an order
+   can name any craft). Pure: no DOM, no random numbers. */
 (function (root) {
   'use strict';
   const STS = root.STS = root.STS || {}, sim = STS.sim;
@@ -12,6 +12,8 @@
     if (!v) return no('unknown converter');
     if (!t) return no('unknown target');
     if (t === c) return no('it cannot target itself');
+    if (c.aboard) return no('it is aboard');
+    if (t.aboard) return no('target is aboard');
     if (c.condition === 'destroyed' || t.condition === 'destroyed') return no('destroyed');
     if (sim.isOffline(world, c)) return no('offline');
     if (v.target !== targetId) reset(v, targetId);
@@ -42,7 +44,7 @@
       const amount = Math.max(0, Math.min(s.transferRate * world.dt, c.energy, t.energyMax - t.energy, allowed));
       if (v.state !== 'beam') { v.state = 'beam'; world.events.emit('ConverterBeamStarted', { craftId: c.id, converterId: v.id, targetId: t.id }); }
       c.energy -= amount; t.energy += amount;
-      const given = world.delivered || (world.delivered = {});                // per team, for the headless report (S48)
+      const given = world.delivered || (world.delivered = {});                // per team, for the headless report
       given[c.team] = (given[c.team] || 0) + amount;
       if (sim.actions) sim.actions.transferred(c, v, amount);
       if (c.mind && c.mind.mission) c.mind.mission.given += amount;           // Supply: Delivery tally (role-supply.js)

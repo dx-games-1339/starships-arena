@@ -1,0 +1,108 @@
+{
+ "format": "sts-role-situations",
+ "version": 1,
+ "role": "combatArtillery",
+ "defaults": {
+  "craft": {
+   "equipment": [
+    "c1_large_cannon",
+    "c1_battery"
+   ]
+  }
+ },
+ "situations": [
+  {
+   "name": "quiet",
+   "expect": [
+    {
+     "winner": "arStandBy"
+    }
+   ]
+  },
+  {
+   "name": "outranged enemy far",
+   "ships": [
+    {
+     "id": "e1",
+     "side": "enemy",
+     "at": [
+      900,
+      0
+     ],
+     "equipment": [
+      "c1_cannon",
+      "c1_battery"
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "winner": "arBombard"
+    }
+   ]
+  },
+  {
+   "name": "enemy close",
+   "ships": [
+    {
+     "id": "e1",
+     "side": "enemy",
+     "at": [
+      300,
+      0
+     ],
+     "equipment": [
+      "c1_large_cannon",
+      "c1_battery"
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "winner": "arSelfPreserve"
+    }
+   ],
+   "variants": [
+    {
+     "name": "reckless",
+     "craft": {
+      "stats": {
+       "aggression": 2.5,
+       "caution": 0.3
+      }
+     },
+     "expect": [
+      {
+       "winner": "arBombard"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "no energy",
+   "craft": {
+    "energy": 0
+   },
+   "ships": [
+    {
+     "id": "e1",
+     "side": "enemy",
+     "at": [
+      900,
+      0
+     ],
+     "equipment": [
+      "c1_large_cannon",
+      "c1_battery"
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "winner": "arPower"
+    }
+   ]
+  }
+ ]
+}

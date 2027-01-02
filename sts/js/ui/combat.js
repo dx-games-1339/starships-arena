@@ -1,16 +1,16 @@
-/* Combat screen (steps 7 to 10): builds the simulation world from STS.state.battle, runs it from the animation frame through the clock,
-   and draws it with the step 5 renderer. The view only reads the world and listens to its events; it never decides an outcome.
-   Weapons aim, fire and launch projectiles (step 8); hits count (step 9): shields wear down, a hit past the shield lands on the hull or the
+/* Combat screen: builds the simulation world from STS.state.battle, runs it from the animation frame through the clock,
+   and draws it with the battlefield renderer. The view only reads the world and listens to its events; it never decides an outcome.
+   Weapons aim, fire and launch projectiles; hits count: shields wear down, a hit past the shield lands on the hull or the
    reactor (8.10.8): a reactor hit starts a Reactor Bloom, a hull hit leaves the craft Damaged, Disabled or Destroyed. Until the real effects
-   (steps 11 and 12) a craft's condition is shown plainly: hull and ring colour, and a label such as "p1-c1  S72  BLOOM 9" (shield integrity,
-   condition).    Step 10: the world is created with { autonomy: true } and each craft has a thinking clock; until plan step S30 they decide nothing. A craft in a jump is labelled "JUMP" (preparation seconds, then FLIGHT) and
-   gets a violet ring. Step 11: the projectiles, shields and hull hits are real three.js effects (js/view/effects.js), fed with every simulation event through
-   bf.fx.event(ev); step 12 adds the destruction effects (blasts, wreckage, the Reactor Bloom ball with its blue reactor ray, holes and smoke, disintegration, lens distortion): ConditionChanged and CraftExploded go to the same bf.fx.event, and the old 2D cues are gone.
-   Step 14: observer HUD (follow camera, craft inspector, combat log, end overlay).
+   a craft's condition is shown plainly: hull and ring colour, and a label such as "p1-c1  S72  BLOOM 9" (shield integrity,
+   condition). The world is created with { autonomy: true } and each craft has a thinking clock; what they decide comes from sim/mind. A craft in a jump is labelled "JUMP" (preparation seconds, then FLIGHT) and
+   gets a violet ring. The projectiles, shields and hull hits are real three.js effects (js/view/effects.js), fed with every simulation event through
+   bf.fx.event(ev); it also adds the destruction effects (blasts, wreckage, the Reactor Bloom ball with its blue reactor ray, holes and smoke, disintegration, lens distortion): ConditionChanged and CraftExploded go to the same bf.fx.event, and the old 2D cues are gone.
+   Observer HUD (follow camera, craft inspector, combat log, end overlay).
    Settings (#/settings): the frame rate cap and the map grid are applied by the renderer; in debug mode the inspector has a Role
-   dropdown for the chosen craft (S44) and lists its tasks and actions with Cancel buttons (S44f). A right click or long press on another ship opens its command table (S44g).
-   S46a, S46b: the chosen craft's last decision is on the map; its points and candidates open popups, the Mind block ranks them, and a factor
-   line explains itself (ui/explain.js). S46c: a countdown to the next decision and a history; a chosen past decision is shown in place of the
+   dropdown for the chosen craft and lists its tasks and actions with Cancel buttons. A right click or long press on another ship opens its command table.
+   The chosen craft's last decision is on the map; its points and candidates open popups, the Mind block ranks them, and a factor
+   line explains itself (ui/explain.js). A countdown to the next decision and a history; a chosen past decision is shown in place of the
    latest until "Back to live". */
 (function () {
   'use strict';
@@ -25,15 +25,13 @@
     if (c.shield) t += '  S' + Math.round(c.shield.integrity);
     if (c.condition === 'damaged') t += '  DAMAGED';
     else if (c.condition === 'disabled') t += '  DISABLED';
-    else if (c.condition === 'bloom') t += '  BLOOM ' + Math.max(0, Math.ceil((c.bloom.consumeTick - world.tick) * world.dt - 1e-9));          // seconds until the reactor consumes the craft
+    else if (c.condition === 'bloom') t += '  BLOOM ' + Math.max(0, Math.ceil((c.bloom.consumeTick - world.tick) * world.dt - 1e-9)) + (c.harm ? '  ' + c.harm.toUpperCase() : '');          // seconds until the reactor consumes the craft
     else if (c.condition === 'destroyed') t += c.bloom && c.bloom.consumed && !c.bloom.exploded ? '  CONSUMED, BALL ' + Math.max(0, Math.ceil((c.bloom.explodesTick - world.tick) * world.dt - 1e-9)) : '  DESTROYED';
     if (c.jump) t += c.jump.phase === 'prep' ? '  JUMP ' + Math.max(0, Math.ceil((c.jump.flightTick - world.tick) * world.dt - 1e-9)) : '  JUMP >>';
     if (c.condition !== 'destroyed' && c.energyMax > 0) t += '  E' + Math.round(100 * c.energy / c.energyMax);
     if (offlineLeft(world, c)) t += '  OFFLINE ' + offlineLeft(world, c);
     return t;
   }
-  /** What the renderer needs of a craft's shield: is the sphere shown (the system is on, there is integrity left, the craft is not destroyed) and how full it is. */
-  const shieldOf = c => (c.shield ? { up: !!(c.systems.shield && c.shield.integrity > 0 && c.condition !== 'destroyed'), frac: c.shield.max > 0 ? c.shield.integrity / c.shield.max : 0 } : null);
   /** A catalog hull is shown by its id, a ship from a loadout file by its name. */
   const hullName = c => c.hull === 'custom' ? c.hullDef.name : c.hull;
   const fmtTime = t => { const s = Math.floor(t); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
@@ -50,25 +48,92 @@
       let world = SIM.createWorld(b, seedValue, { autonomy: true });
       const clock = SIM.createClock();
 
+      // Engine trail colours, drawn once per battle from its seed, apart from the simulation's own stream; Restart keeps them.
+      const trailsFor = () => { const paint = STS.mapdef.rng((seedValue ^ 0x7a11) >>> 0); return new Map(world.crafts.map(c => {
+        const M = STS.view.fxMath, palette = M.teamPalette(STS.data.teamColors[c.team % STS.data.teamColors.length]);
+        return [c.id, palette[M.trailShade((c.mind && c.mind.role) || (c.config && c.config.role), paint())]];
+      })); };
+      let trailColours = trailsFor();
+
       // ---------- controls ----------
       const live = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
       const announce = msg => { live.textContent = ''; setTimeout(() => { live.textContent = msg; }, 30); };
+      // Camera readout (top right of the header): where the camera is and where it looks; a press copies it as JSON.
+      let camPose = null, camShown = '';
+      const camText = h('span', null, '');
+      const camBtn = h('button', { type: 'button', class: 'cam-read', title: 'Camera position and heading. Click to copy.', onclick: copyCamera }, camText);
+      camBtn.hidden = true;
+      function showCamera() {
+        const p = bf.cameraPose(), n = (v, d) => { const s = v.toFixed(d); return Number(s) === 0 ? (0).toFixed(d) : s; };          // never "-0.0"
+        const pose = { x: Number(n(p.x, 1)), y: Number(n(p.y, 1)), height: Number(n(p.height, 1)), yaw: Number(n(p.yaw, 1)), tilt: Number(n(p.tilt, 1)), roll: p.roll, fov: p.fov, view: bf.view };
+        const text = 'X ' + n(p.x, 1) + ' Y ' + n(p.y, 1) + ' H ' + n(p.height, 1) + ' \u00b7 Yaw ' + n(p.yaw, 1) + '\u00b0 Tilt ' + n(p.tilt, 1) + '\u00b0 Roll ' + n(p.roll, 0) + '\u00b0 \u00b7 FOV ' + p.fov + '\u00b0';
+        camPose = pose;
+        if (text === camShown) return;                              // touch the page only when something moved
+        camShown = text; camText.textContent = text; camBtn.hidden = false;
+      }
+      function copyCamera() {
+        if (!camPose) return;
+        const json = JSON.stringify(camPose);
+        const byHand = () => { window.prompt('Camera position (copy this line):', json); };
+        if (!navigator.clipboard) { byHand(); return; }
+        navigator.clipboard.writeText(json).then(() => {
+          camBtn.classList.add('copied'); setTimeout(() => camBtn.classList.remove('copied'), 900);
+          announce('Camera position copied.');
+        }, byHand);
+      }
       const clockOut = h('span', { class: 'sim-clock', role: 'timer', 'aria-label': 'Simulated time' }, '00:00');
       const pauseBtn = h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { clock.setPaused(!clock.paused); syncControls(); announce(clock.paused ? 'Paused.' : 'Running.'); } }, 'Pause');
       const scaleBtns = rules.timeScales.map(s => h('button', {
         type: 'button', class: 'btn btn-sm', 'aria-label': 'Time scale ' + s + ' times', 'aria-pressed': 'false',
         onclick: () => { clock.setScale(s); syncControls(); announce('Time scale ' + scaleLabel(s) + '.'); }
       }, scaleLabel(s)));
-      const restartBtn = h('button', { type: 'button', class: 'btn btn-sm', onclick: restart }, 'Restart');
+      const restartBtn = h('button', { type: 'button', class: 'btn btn-sm', onclick: () => restart() }, 'Restart');
+      const seedInput = h('input', { type: 'number', min: '0', max: '4294967295', step: '1', inputmode: 'numeric', id: 'battle-seed', onchange: changeSeed });
+      seedInput.value = seedValue;
+      const seedBox = h('div', { class: 'bf-seed', title: 'Changing the seed restarts the battle' }, h('label', { for: 'battle-seed' }, 'Seed'), seedInput);
       const views = [['top', 'Whole map'], ['angled', 'Whole map, angled'], ['tactical', 'Tactical'], ['engage', 'Engagement'], ['free', 'Free flight']];
       const viewSel = h('select', { 'aria-label': 'Camera view', onchange: e => { if (bf) bf.setView(e.target.value); announce(views.find(v => v[0] === e.target.value)[1] + ' view.'); } },
         views.map(v => h('option', { value: v[0] }, v[1])));
-      // S47: the 2D overlays (ui/overlays.js), drawn after every 3D frame
+      // the 2D overlays (ui/overlays.js), drawn after every 3D frame
       const overlayBox = h('input', { type: 'checkbox', id: 'obs-overlays' });
       overlayBox.checked = true;
-      const evaluationBox = h('input', { type: 'checkbox', id: 'obs-evaluation' });          // S46a: the chosen craft's last decision
+      const evaluationBox = h('input', { type: 'checkbox', id: 'obs-evaluation' });          // the chosen craft's last decision
       evaluationBox.checked = true;
-      let overlays = null, explain = null;                  // explain: popups, ranked lists and "why" (S46b, ui/explain.js)
+      // "UI effects" panel: the boxes take effect on Apply; closing it with the header button drops unapplied changes
+      const box = id => h('input', { type: 'checkbox', id });
+      const fxBoxes = { halos: box('obs-halos'), idRays: box('obs-idrays'), markers: box('obs-markers'), targetArrows: box('obs-arrows'),
+        shipRings: box('obs-rings'), statusText: box('obs-status'), tacticalInfo: box('obs-tactical'),
+        dangerZones: box('obs-danger') };
+      const applied = { overlays: true, evaluation: true };
+      let spaceHeld = false;                                   // Tactical info while Space is held; the saved setting is not touched
+      const tacticalOn = () => spaceHeld || STS.settings.get('tacticalInfo');
+      const fxRow = (input, label) => h('label', { class: 'sim-check' }, input, label);
+      // Tactical info has its own ray, which takes the place of the identification rays (their setting is kept)
+      const idRaysNote = h('span', { class: 'hint', id: 'obs-idrays-note' }, 'Replaced by Tactical info.');
+      fxBoxes.idRays.setAttribute('aria-describedby', 'obs-idrays-note');
+      const syncIdRays = () => { fxBoxes.idRays.disabled = fxBoxes.tacticalInfo.checked; idRaysNote.hidden = !fxBoxes.tacticalInfo.checked; };
+      fxBoxes.tacticalInfo.addEventListener('change', syncIdRays);
+      const fxPanel = h('div', { class: 'ui-fx-panel', id: 'ui-fx-panel', role: 'group', 'aria-label': 'UI effects', hidden: true },
+        fxRow(fxBoxes.halos, 'Ship outlines'), fxRow(fxBoxes.idRays, 'Identification rays'), idRaysNote, fxRow(fxBoxes.tacticalInfo, 'Tactical info'), fxRow(fxBoxes.markers, 'Markers'),
+        fxRow(fxBoxes.targetArrows, 'Targeting arrows'), fxRow(fxBoxes.shipRings, 'Ship circles'), fxRow(fxBoxes.statusText, 'Status text'),
+        fxRow(fxBoxes.dangerZones, 'Danger zones'),
+        fxRow(overlayBox, 'Overlays'), fxRow(evaluationBox, 'Evaluation'),
+        h('button', { type: 'button', class: 'btn', onclick: () => {
+          for (const key in fxBoxes) STS.settings.set(key, fxBoxes[key].checked);
+          if (bf) bf.setOptions({ tacticalInfo: tacticalOn(), dangerZones: STS.settings.get('dangerZones') });
+          applied.overlays = overlayBox.checked; applied.evaluation = evaluationBox.checked;
+          showFxPanel(false); fxBtn.focus();
+        } }, 'Apply'));
+      const fxBtn = h('button', { type: 'button', class: 'btn', 'aria-controls': 'ui-fx-panel', 'aria-expanded': 'false', onclick: () => showFxPanel(fxPanel.hidden) }, 'UI effects');
+      function showFxPanel(open) {
+        if (open) {
+          for (const key in fxBoxes) fxBoxes[key].checked = STS.settings.get(key);
+          overlayBox.checked = applied.overlays; evaluationBox.checked = applied.evaluation;
+          syncIdRays();
+        }
+        fxPanel.hidden = !open; fxBtn.setAttribute('aria-expanded', String(open));
+      }
+      let overlays = null, explain = null;                  // explain: popups, ranked lists and "why" (ui/explain.js)
       function syncControls() {
         pauseBtn.textContent = clock.paused ? 'Resume' : 'Pause';
         scaleBtns.forEach((btn, i) => btn.setAttribute('aria-pressed', rules.timeScales[i] === clock.scale ? 'true' : 'false'));
@@ -76,29 +141,39 @@
 
       const stage = h('div', { class: 'bf' });
 
-      // debug mode (S44g, S44h): the command table of the chosen craft on a right-clicked (long-pressed) place. `on` says which:
+      // debug mode: the command table of the chosen craft on a right-clicked (long-pressed) place. `on` says which:
       // another ship's id (orders against it), the craft's own id (its power), or a map point { x, y } (move, jump, marker)
       const menuModel = (by, on) => typeof on !== 'string' ? STS.sim.spaceMenu(world, by, on, debug)
         : on === by ? STS.sim.selfMenu(world, by, debug) : STS.sim.targetMenu(world, by, on, debug);
       const menu = STS.ui.createTargetMenu(stage, {
         model: menuModel,
         choose(by, on, slot, type, value) {
-          const r = typeof on !== 'string' ? STS.sim.chooseSpace(world, by, on, type, value, debug)
+          const r = typeof on !== 'string' ? STS.sim.chooseSpace(world, by, on, type, value, debug, slot)
             : on === by ? STS.sim.chooseSelf(world, by, slot, type, debug) : STS.sim.chooseTarget(world, by, on, slot, type, value, debug);
           if (r.ok) { lastInfo = 0; inspect(); announce(by + ': order given' + (typeof on === 'string' && on !== by ? ' against ' + on : '') + '.'); }
           return r;
         },
-        closed: () => { if (bf) bf.canvas.focus({ preventScroll: true }); }
+        closed: () => {
+          const back = menuFrom && menuFrom.isConnected && menuFrom.offsetParent ? menuFrom : bf && bf.canvas;
+          if (back) back.focus({ preventScroll: true });
+        }
       });
+      let menuFrom = null;                                        // the button the table was opened from, if not the map
+      /** Debug: the power table of a craft aboard, which cannot be clicked on the map; opened beside its button. */
+      function openPower(button) {
+        const b = button.getBoundingClientRect(), s = stage.getBoundingClientRect();
+        explain.release(); menuFrom = button;
+        menu.open(picked, picked, { x: b.left - s.left, y: b.top - s.top });
+      }
 
-      // ---------- observer HUD (step 14) ----------
+      // ---------- observer HUD ----------
       let picked = '', followOn = false, endAt = null, ended = false, lastInfo = 0;
       const nameOf = team => { const p = b.players.find(x => x.team === team); return p ? p.name : 'Team ' + team; };
-      const craftSel = h('select', { 'aria-label': 'Inspect craft', onchange: e => (bf ? bf.select(e.target.value) : choose(e.target.value)) },
+      const craftSel = h('select', { 'aria-label': 'Inspect craft', onchange: e => pick(e.target.value) },
         h('option', { value: '' }, 'Choose a craft'), world.crafts.map(c => h('option', { value: c.id }, c.id + ' ' + hullName(c) + ', ' + nameOf(c.team))));
       const followBtn = h('button', { type: 'button', class: 'btn btn-sm', 'aria-pressed': 'false', onclick: () => setFollow(!followOn) }, 'Follow');
       const info = h('div', { class: 'obs-info' }, 'Click a craft or choose one.');
-      // debug mode (S44): the Role dropdown of the chosen craft; what it shows comes from STS.mind.roleMenu
+      // debug mode: the Role dropdown of the chosen craft; what it shows comes from STS.mind.roleMenu
       const debug = STS.settings.get('debug');
       const roleSel = h('select', { id: 'obs-role', onchange: e => orderRole(e.target.value) });
       const roleNote = h('div', { class: 'hint', id: 'obs-role-note' });
@@ -106,18 +181,21 @@
       roleSel.setAttribute('aria-describedby', 'obs-role-note');
       roleBox.hidden = true;
       let roleShown = '';
-      // debug mode (S44f): tasks and actions of the chosen craft. Their own container: `info` is rebuilt every time, and a button
+      // debug mode: tasks and actions of the chosen craft. Their own container: `info` is rebuilt every time, and a button
       // must not be replaced while it is being pressed, so a row stays in the page as long as what it shows exists.
       const taskList = h('ul');
       const taskNone = h('div', { class: 'hint' }, 'None.');
       const taskBox = h('div', { class: 'obs-tasks', role: 'group', 'aria-label': 'Tasks and actions' }, h('div', null, 'Tasks and actions'), taskNone, taskList);
       taskBox.hidden = true;
-      // S46: the Mind block of a craft that thinks. The decision is rebuilt only for a new one (traceSeq); role, queues and markers when their text changes.
+      // the Mind block of a craft that thinks. The decision is rebuilt only for a new one (traceSeq); role, queues and markers when their text changes.
       const mindState = h('div'), mindCard = h('div'), mindGoals = h('div'), mindTasks = h('div'), mindObjects = h('div'), mindQueue = h('div'), mindMarkers = h('div'), fullList = h('ul', { class: 'obs-full' });
       const section = (title, ...body) => h('section', { class: 'sec' }, h('h3', null, title), ...body);
       const catKey = h('div', { class: 'catkey', 'aria-label': 'Colour key' }, Object.entries(STS.mind.data().categories).map(([id, name]) => h('span', { class: 'cat-' + id }, h('i'), name)));
-      // S46c: the countdown, the last decisions, and a chosen past one (`past`), which the panels and the map then show
+      // the countdown, the last decisions, and a chosen past one (`past`), which the panels and the map then show
       const HISTORY = 10;
+      // Small screens: one sheet (the inspector with the console's three views as tabs); held sideways it stands at the right side.
+      const phone = window.matchMedia('(max-width: 700px), (max-height: 520px)');
+      const sideways = window.matchMedia('(max-height: 520px) and (orientation: landscape) and (min-width: 560px)');
       let past = null;
       const nextText = h('div'), nextBar = h('progress', { max: '1', 'aria-hidden': 'true' });
       const nextBox = h('div', { class: 'obs-next' }, nextText, nextBar);
@@ -144,6 +222,7 @@
       mindBox.hidden = true;
       const openRows = new Set();                                   // which factor lists are open, kept from one decision to the next
       let mindShown = null, stateShown = '', moreShown = '', fullShown = '';
+      let othersOpen = false;                                       // the "not chosen" list, kept from one decision to the next
       const num2 = v => v.toFixed(2);
       const tone = v => v > 0 ? 'ex-pos' : v < 0 ? 'ex-neg' : '';
       const cat = id => id ? ' cat cat-' + id : '';
@@ -181,6 +260,24 @@
           h('h4', null, t.name, tag(t.status === 'placed' ? 'ok' : t.status === 'placeable' ? '' : 'bad', t.status), h('span', { class: 'push ' + tone(t.score) }, num2(t.score))),
           t.reason ? dim(t.reason) : null, list);
       }
+      /** The chosen action in three short lines (goal, task and weapon, target); the tasks not chosen are folded away. */
+      function decisionCard(c, trace) {
+        const d = STS.mind.decisionLine(trace);
+        const line = (label, ...value) => h('div', { class: 'dec-line' }, h('span', { class: 'ex-dim' }, label), h('span', null, ...value));
+        const scoreOf = x => h('span', { class: 'ex-dim' }, ' ' + num2(x.score));
+        let others = null;
+        if (d.others.length) {
+          others = h('details', { class: 'dec-others', ontoggle: e => { othersOpen = e.target.open; } }, h('summary', { 'data-k': 'others' }, 'not chosen (' + d.others.length + ')'),
+            h('ul', null, d.others.map(x => h('li', null, x))));
+          others.open = othersOpen;
+        }
+        return h('div', { class: 'obs-card' + cat(d.taskCategory), title: title(d.taskCategory) },
+          line('Goal', square(d.goalCategory), d.goal ? [d.goal.name, scoreOf(d.goal)] : 'none is eligible'),
+          line('Task', d.task ? [d.task.name, d.task.groupId ? ' \u00b7 ' + STS.mind.groupLabel(c, d.task.groupId) : '', scoreOf(d.task)] : 'nothing placed'),
+          line(d.what.label, d.what.text || 'none'),
+          h('div', { class: 'ex-dim' }, 'Tick ' + trace.tick + ', ' + trace.time.toFixed(1) + ' s, craft at ' + trace.pos.map(x => Math.round(x)).join(', ')),
+          others);
+      }
       function syncMind(c) {
         mindBox.hidden = !(c && c.mind);
         if (mindBox.hidden) return;
@@ -192,13 +289,11 @@
         const trace = past || c.mind.traces[c.mind.traces.length - 1];
         if (!mindShown || mindShown.id !== c.id || mindShown.trace !== trace || mindShown.past !== !!past) {
           mindShown = { id: c.id, trace, past: !!past };
-          const v = M.describeTrace(trace), d = trace && M.decisionLine(trace);
+          const v = M.describeTrace(trace);
           const active = document.activeElement;
           const focus = mindBox.contains(active) && active.dataset.k;
           decTitle.textContent = past ? 'Decision (historical)' : 'Latest decision';
-          mindCard.replaceChildren(!trace ? dim('No decision yet.') : h('div', { class: 'obs-card' + cat(d.taskCategory), title: title(d.taskCategory) },
-            h('div', null, square(d.goalCategory), d.text, ' ', h('span', { class: 'ex-dim' }, '(tick ' + trace.tick + ', ' + trace.time.toFixed(1) + ' s)')),
-            h('div', null, 'Craft position at decision: ', h('b', null, trace.pos.map(x => Math.round(x)).join(', ')))));
+          mindCard.replaceChildren(trace ? decisionCard(c, trace) : dim('No decision yet.'));
           mindGoals.replaceChildren(...v.goals.map(g => goalCard(g, trace)), dim('Click a goal to show its contribution lines.'));
           mindTasks.replaceChildren(...(v.tasks.length ? v.tasks.map(t => taskCard(t, trace)) : [dim('No task was evaluated.')]));
           explain.lists(mindObjects, trace, { historical: !!past });
@@ -214,8 +309,8 @@
         const row = (cls, ...cells) => h('tr', { class: cls }, cells.map(x => h('td', null, x)));
         mindQueue.replaceChildren(...queues.map(q => h('div', { class: 'card' + cat(q.category), title: title(q.category) },
           h('h4', null, q.label, h('span', { class: 'ex-dim' }, '(' + q.live.length + ' queued)')),
-          h('table', { class: 'qtable' }, h('tbody', null, q.live.length ? q.live.map(t => row('', '#' + t.n, [h('b', null, t.name), t.what ? ' \u2192 ' + t.what : '', t.cancel ? dim('cancel when: ' + t.cancel) : null], t.state, t.left)) : row('ex-dim', 'empty'),
-            q.ended.map(e => row('ex-dim', '', e.name, e.reason, e.time)))))));
+          h('table', { class: 'qtable' }, h('tbody', null, q.live.length ? q.live.map(t => row('', '#' + t.n, [h('b', null, t.action), t.cancel ? dim('cancel when: ' + t.cancel) : null], h('span', { class: 'q-state' }, t.state), t.left)) : row('ex-dim', 'empty'),
+            q.ended.map(e => row('ex-dim', '', e.action, e.reason, e.time)))))));
         mindMarkers.replaceChildren(marks.length ? h('table', { class: 'qtable' }, h('tbody', null, marks.map(m => row('', [h('b', null, m.name), dim(m.meta)], m.where, m.left))))
           : dim('No team marker reaches into the radius.'));
       }
@@ -238,7 +333,7 @@
           if (!row) {
             const d = STS.mind.decisionLine(r.trace), badge = h('span', { class: 'tag' }, 'latest');
             const btn = h('button', { type: 'button', class: 'ex-line', onclick: () => choosePast(r.trace, btn) },
-              square(d.goalCategory), h('span', { class: 'ex-dim' }, r.time.toFixed(1) + ' s'), h('span', null, d.text, ' ', badge));
+              square(d.goalCategory), h('span', { class: 'ex-dim' }, r.time.toFixed(1) + ' s'), h('span', { class: 'row-text' }, d.text), badge);
             btn.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') explain.showDecision(btn, r.trace); });
             btn.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') explain.hideDecision(); });
             btn.addEventListener('focus', () => { if (btn.matches(':focus-visible')) explain.showDecision(btn, r.trace); });   // not after a tap
@@ -258,11 +353,12 @@
         fullShown = stamp;
         fullList.replaceChildren(...shown.map(r => {
           const time = h('span', { class: 'ex-dim' }, r.time.toFixed(1) + ' s');
-          if (r.kind !== 'decision') return h('li', null, h('div', { class: 'ex-line ex-dim' }, time, h('span', null, r.text)));
-          const btn = h('button', { type: 'button', class: 'ex-line', onclick: () => choosePast(r.trace, btn) }, time, h('span', null, 'decision: ' + r.text));
+          if (r.kind !== 'decision') return h('li', null, h('div', { class: 'ex-line ex-dim' }, time, h('span', { class: 'row-text', title: r.text }, r.text)));
+          const d = STS.mind.decisionLine(r.trace);
+          const btn = h('button', { type: 'button', class: 'ex-line', onclick: () => choosePast(r.trace, btn) }, time, h('span', { class: 'row-text' }, d.text));
           btn.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') explain.showDecision(btn, r.trace); });
           btn.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') explain.hideDecision(); });
-          return h('li', { class: cat(STS.mind.decisionLine(r.trace).taskCategory) + (r.trace === past ? ' cur' : '') }, btn);
+          return h('li', { class: cat(d.taskCategory) + (r.trace === past ? ' cur' : '') }, btn);
         }));
       }
       /** Show a stored decision; the latest one is the live view. Looking only: nothing of the world is written. */
@@ -279,13 +375,13 @@
         showPast(trace === latest ? null : STS.mind.heldTrace(c, trace));
         inspect();
         if (again) explain.hideDecision(true);
-        else if (window.innerWidth > 700) explain.showDecision(btn, trace, true);     // on a phone the popup would cover the panel
+        else if (!phone.matches) explain.showDecision(btn, trace, true);     // on a phone the popup would cover the panel
         announce(past ? 'Historical decision of ' + picked + ', tick ' + past.tick + '.' : 'Live view.');
       }
       function backToLive() {
         showPast(null); inspect(); announce('Live view.');
         const first = histList.querySelector('button');             // the pressed button is gone
-        ((mindBox.open && hud.open && first) || bf.canvas).focus({ preventScroll: true });
+        ((tab === 'decision' && mindBox.open && hud.open && first) || bf.canvas).focus({ preventScroll: true });
       }
       /** A chosen decision the craft no longer stores is released. */
       function checkPast() {
@@ -320,6 +416,20 @@
         announce(r.ok ? picked + ': ' + kind + ' cancelled.' : 'Not cancelled: ' + r.reason + '.');
         if (!taskBox.contains(document.activeElement)) (taskList.querySelector('button') || craftSel).focus();   // the pressed button is gone
       }
+      /** The Cancel button of a manual order in the craft console. */
+      function cancelOrder(uid) {
+        const r = STS.sim.cancelListed(world, picked, 'action', uid);
+        lastInfo = 0; inspect();
+        announce(r.ok ? picked + ': order cancelled.' : 'Not cancelled: ' + r.reason + '.');
+      }
+      /** Debug: a hangar's list, from its popup. `other`: the entry whose place the craft takes; null removes it. */
+      function editList(hangarId, craftId, other) {
+        const bay = world.byId.get(picked).hangars.find(x => x.id === hangarId);
+        const r = other === null ? STS.sim.hangarRemove(world, picked, hangarId, craftId)
+          : STS.sim.hangarMove(world, picked, hangarId, craftId, bay.targets.indexOf(other));
+        lastInfo = 0; inspect();
+        announce(r.ok ? picked + ': ' + craftId + (other === null ? ' removed from the list.' : ' moved in the list.') : 'Not changed: ' + r.reason + '.');
+      }
       function syncRole() {
         const menu = STS.mind.roleMenu(world, world.byId.get(picked), debug);
         roleBox.hidden = !menu;
@@ -338,40 +448,164 @@
         announce(r.ok ? picked + ': role ' + STS.fleet.roleName(roleId) + ' chosen. ' + roleNote.textContent : 'Role not changed: ' + r.reason + '.');
       }
       const log = h('ol', { class: 'obs-log', tabindex: '0', 'aria-label': 'Combat log, newest first' });
-      const hud = h('details', { class: 'obs' }, h('summary', null, 'Inspector and log'), h('div', { class: 'obs-body' }, craftSel, followBtn, debug ? roleBox : null, info, mindBox, log));
-      hud.open = window.innerWidth > 700 && window.innerHeight > 520;      // closed on phones, also held sideways (it would cover the map)
+      // a marker chosen by its label; the chosen craft stays chosen, so its markers stay on the map
+      let markerId = '';
+      const markerBox = h('div', { class: 'obs-info', role: 'group', 'aria-label': 'Chosen marker', tabindex: '-1' });
+      markerBox.hidden = true;
+      // The panel: what is chosen stays above two tabs, Decision (the craft) and Log (the whole battle). Each keeps its own scroll position.
+      const PHONE_TABS = ['vitals', 'weapons', 'build'];            // on a small screen only: the console's views move into them
+      const hints = PHONE_TABS.map(() => h('p', { class: 'dock-hint' }, 'Choose a craft.'));
+      const TABS = [...PHONE_TABS.map((id, i) => [id, id[0].toUpperCase() + id.slice(1), [hints[i]]]),
+        ['decision', 'Decision', [debug ? roleBox : null, info, mindBox]], ['log', 'Log', [log]]];
+      let tab = 'decision';
+      const tabs = TABS.map(([id, name, content]) => ({ id, top: 0,
+        btn: h('button', { type: 'button', role: 'tab', class: 'obs-tab', id: 'obs-tab-' + id, 'aria-controls': 'obs-panel-' + id, onclick: () => showTab(id), onkeydown: tabKey }, name),
+        panel: h('div', { class: 'obs-panel', role: 'tabpanel', id: 'obs-panel-' + id, 'aria-labelledby': 'obs-tab-' + id }, content) }));
+      function markTabs() {
+        for (const t of tabs) {
+          t.btn.setAttribute('aria-selected', String(t.id === tab)); t.btn.tabIndex = t.id === tab ? 0 : -1;
+          t.panel.hidden = t.id !== tab;
+        }
+      }
+      function showTab(id) {
+        if (id === tab) return;
+        const from = tabs.find(t => t.id === tab), to = tabs.find(t => t.id === id);
+        from.top = scroller(from).scrollTop;
+        weaponView.clear(); STS.ui.tooltip.hide();                  // both belong to what was on the tab
+        tab = id; markTabs();
+        scroller(to).scrollTop = to.top;
+      }
+      function tabKey(e) {
+        const shown = tabs.filter(t => !t.btn.hidden);
+        const at = shown.findIndex(t => t.btn === e.currentTarget), last = shown.length - 1;
+        const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[e.key];
+        if (to === undefined) return;
+        e.preventDefault(); showTab(shown[to].id); shown[to].btn.focus();
+      }
+      markTabs();
+      /** What scrolls: each tab of the sheet by itself, on a large screen the whole column. */
+      const scroller = t => phone.matches ? t.panel : hud;
+      const sumText = h('span', { class: 'obs-sum' }, 'Inspector and log');
+      const hud = h('details', { class: 'obs', ontoggle: () => { if (!hud.open && phone.matches) { weaponView.clear(); STS.ui.tooltip.hide(); } } },
+        h('summary', null, sumText), h('div', { class: 'obs-body' }, craftSel, followBtn, markerBox,
+        h('div', { class: 'obs-tabs', role: 'tablist', 'aria-label': 'Panel' }, tabs.map(t => t.btn)), tabs.map(t => t.panel)));
+      // The craft console over the bottom of the map: open only while a craft is chosen and Display is checked. It lies on the map, which keeps its size,
+      // so the camera's zoom never changes with it.
+      const dockTitle = h('h2', null, 'Craft console');
+      const vitalsView = STS.ui.createCraftConsole();
+      const summaryView = STS.ui.createCraftSummary({ chosen: () => markerId,
+        choose: id => { chooseMarker(id); lastInfo = 0; markerBox.focus(); } });
+      const buildView = STS.ui.createComponentGrid({ teamName: nameOf, edit: debug ? editList : null, open: openCarried });
+      const weaponView = STS.ui.createWeaponPanel({ debug, cancel: cancelOrder, teamName: nameOf, edit: debug ? editList : null, open: openCarried,
+        highlight: pair => { if (overlays) overlays.highlight(pair); } });
+      const dockBody = h('div', { class: 'dock-body', id: 'dock-body' }, vitalsView.el, weaponView.el, buildView.el);
+      const aboardView = STS.ui.createAboardBar({ open: openCarried, power: openPower });
+      STS.ui.linkParts(dockBody);                           // a weapon's tile and its row light up together
+      const dockShow = h('input', { type: 'checkbox', checked: true, 'aria-controls': 'dock-body', onchange: () => { syncDock(); lastInfo = 0; inspect(); } });
+      const dock = h('section', { class: 'dock', 'aria-label': 'Craft console' }, h('div', { class: 'dock-head' }, dockTitle, h('label', { class: 'chk' }, dockShow, 'Display')), summaryView.el, dockBody);
+      function openDock(open) {
+        dockBody.hidden = !open; dock.classList.toggle('collapsed', !open);
+        if (!open) weaponView.clear();
+      }
+      function syncDock() {
+        dockTitle.textContent = picked ? 'Craft console \u00b7 ' + picked : 'Craft console';
+        openDock(dockShow.checked && !!picked);
+        sumText.textContent = phone.matches && picked ? 'Craft ' + picked : 'Inspector and log';
+        for (const hint of hints) hint.hidden = !!picked;
+      }
+      syncDock();
+      // the fleet roster over the left side of the map; a row chooses its craft the same way the dropdown does
+      const rosterView = STS.ui.createRoster({ crafts: world.crafts, teamName: nameOf, hullName,
+        select: id => { pick(id); if (phone.matches) closeDrawer(); },
+        point: id => { if (overlays) overlays.point(id && anchorOf(id)); } });      // a craft aboard is where its carrier is
+      /** On a small screen the roster is a drawer over the map: choosing a craft or Escape shuts it. */
+      function closeDrawer() { rosterView.el.open = false; rosterView.el.querySelector('summary').focus({ preventScroll: true }); }
+      rosterView.el.addEventListener('keydown', e => { if (e.key === 'Escape' && phone.matches && rosterView.el.open) { e.preventDefault(); e.stopPropagation(); closeDrawer(); } });
+      rosterView.update(world, picked);
+      const main = h('div', { class: 'combat-main' });
+      /** Pixels of the map's bottom and right side that the console or the sheet lies over. */
+      const coveredBottom = () => !phone.matches ? dock.offsetHeight : sideways.matches ? 0 : hud.offsetHeight;
+      const coveredRight = () => phone.matches && sideways.matches ? hud.offsetWidth : 0;
+      const measure = () => main.style.setProperty('--dock-h', coveredBottom() + 'px');
+      if (typeof ResizeObserver !== 'undefined') { const sizes = new ResizeObserver(measure); sizes.observe(dock); sizes.observe(hud); }
       const over = h('div', { class: 'obs-end', role: 'dialog', 'aria-labelledby': 'obs-end-title' });
       over.hidden = true;
       function setFollow(on) {
         followOn = !!(on && picked && bf);
         followBtn.setAttribute('aria-pressed', String(followOn));
-        if (bf) { bf.follow(followOn ? picked : null); viewSel.value = bf.view; }
+        if (bf) { bf.follow(followOn ? anchorOf(picked) : null); viewSel.value = bf.view; }
+      }
+      function chooseMarker(id) {
+        markerId = id; if (overlays) overlays.chooseMarker(id);
+        if (id) hud.open = true;
+        showMarker();
+      }
+      function showMarker() {
+        const m = markerId && world.markers.find(x => x.id === markerId && world.tick < x.deadlineTick);
+        if (markerId && !m) { markerId = ''; if (overlays) overlays.chooseMarker(''); }
+        markerBox.hidden = !m;
+        if (!m) return;
+        const rows = ['Marker ' + m.id + ' \u00b7 ' + STS.mind.markerName(m) + ' \u00b7 ' + nameOf(m.side),
+          'Placed by ' + m.craftId + ' at ' + fmtTime(m.placedTick * world.dt) + ', ' + Math.ceil((m.deadlineTick - world.tick) * world.dt) + ' s left'];
+        if (m.onCraft) rows.push('Assignees: ' + m.assignees.join(', '));    // no position, no area
+        else {
+          const inside = world.alive().filter(c => c.team === m.side && Math.hypot(c.x - m.pos[0], c.y - m.pos[1]) <= m.range).map(c => c.id);
+          rows.push('Position ' + Math.round(m.pos[0]) + ', ' + Math.round(m.pos[1]) + ' \u00b7 range ' + Math.round(m.range) + ' u \u00b7 value ' + m.value,
+            'Assignees: ' + (m.assignees.join(', ') || 'none'), 'Own craft inside: ' + (inside.join(', ') || 'none'));
+          if (m.targetId != null) rows.push('Target: ' + m.targetId);
+        }
+        markerBox.replaceChildren(...rows.map(r => h('div', null, r)));
+      }
+      // ---------- craft aboard ----------
+      // A craft in a hangar is not on the map: the map marks and follows the carrier around it, the console shows the craft itself.
+      let marked = '', marking = false;
+      const anchorOf = id => { const c = world.byId.get(id); return c && c.aboard ? STS.sim.combatView.carriers(world, c)[0] : id || ''; };
+      function mark(id) { marked = id; marking = true; bf.select(id || null); marking = false; }
+      /** The player chose a craft, on the map or aboard. */
+      function pick(id) { if (bf) mark(anchorOf(id)); choose(id); }
+      /** From a hangar's cargo or the path bar: what was pressed is gone afterwards, so focus goes one level up. */
+      function openCarried(id, byKey) {
+        pick(id);
+        const next = aboardView.up() || (byKey ? craftSel : bf && bf.canvas);
+        if (next) next.focus({ preventScroll: true });
+        announce('Console of ' + id + (world.byId.get(id).aboard ? ', aboard ' + world.byId.get(id).aboard.carrierId : '') + '.');
+      }
+      function syncAboard(c) {
+        aboardView.update(world, c, debug && !!c && !!c.aboard && !!STS.sim.selfMenu(world, c.id, debug));
+        for (const option of craftSel.options) {
+          const t = option.value && world.byId.get(option.value);
+          if (!t) continue;
+          const label = t.id + ' ' + hullName(t) + ', ' + nameOf(t.team) + (t.aboard && !t.removed ? ', aboard ' + t.aboard.carrierId : '');
+          if (option.textContent !== label) option.textContent = label;
+        }
+        if (bf && picked && anchorOf(picked) !== marked) { mark(anchorOf(picked)); if (followOn) setFollow(true); }    // taken in or released meanwhile
       }
       function choose(id) {
+        chooseMarker('');
         if ((id || '') !== picked) showPast(null);
         picked = id || ''; craftSel.value = picked;
+        syncDock();
         if (followOn) setFollow(true);
         lastInfo = 0; inspect();
       }
       function inspect() {
         const t = performance.now(); if (t - lastInfo < 200) return; lastInfo = t;
-        if (followOn && bf.stats().following !== picked) { followOn = false; followBtn.setAttribute('aria-pressed', 'false'); }
+        if (followOn && bf.stats().following !== marked) { followOn = false; followBtn.setAttribute('aria-pressed', 'false'); }
         const c = world.byId.get(picked);
+        syncAboard(c);
         syncRole();
         syncTasks();
         menu.update();
+        showMarker();
         syncMind(c);
+        rosterView.update(world, picked);
+        summaryView.update(world, c);
+        vitalsView.update(world, c);
+        weaponView.update(world, c, clock.alpha());
+        buildView.update(world, c);
         if (!c) { info.textContent = 'Click a craft or choose one.'; return; }
         const on = Object.keys(c.systems).filter(k => c.systems[k] && (k !== 'shield' || c.shield));
-        const rows = [c.id + ' \u00b7 ' + hullName(c) + ' \u00b7 ' + nameOf(c.team), 'State: ' + c.condition + (c.jump ? ', jumping' : ''), 'Systems on: ' + (on.join(', ') || 'none'),
-          c.shield ? 'Shield: integrity ' + Math.round(c.shield.integrity) + ' of ' + Math.round(c.shield.max) : 'Shield: none'];
-        const num = x => Math.round(x * 100) / 100;
-        rows.push('Energy ' + Math.round(c.energy) + '/' + Math.round(c.energyMax) + ' (+' + num(c.generation) + '/s, use ' + num(SIM.energyUse(world, c)) + '/s)');
-        if (offlineLeft(world, c)) rows.push('Offline for ' + offlineLeft(world, c) + ' s');
-        for (const w of c.weapons) {
-          const tg = w.target && world.byId.get(w.target), o = tg && SIM.shotOdds(world, c, w, tg);
-          rows.push(w.type.replace('_', ' ') + ': ' + w.state + (o ? ' at ' + tg.id + ', hit chance ' + Math.round(o.chance * 1) + '%' + (o.inRange ? '' : ' (out of range)') : ''));
-        }
+        const rows = [c.id + ' \u00b7 ' + hullName(c) + ' \u00b7 ' + nameOf(c.team), 'Systems on: ' + (on.join(', ') || 'none')];
         info.replaceChildren(...rows.map(r => h('div', null, r)));
       }
       function logEvent(ev) {
@@ -384,19 +618,38 @@
         const r = SIM.outcome(world);
         if (!r) { endAt = null; return; }
         if (endAt === null) endAt = world.time + 3;                 // let the last effects play
-        if (world.time < endAt) return;
+        if (world.time < endAt || bf.fx.waiting()) return;
         ended = true;
         menu.close(); explain.release();
         const title = r.winner === null ? 'Draw' : nameOf(r.winner) + ' wins';
         const why = r.reason === 'stalemate' ? 'No surviving craft can fire.' : r.winner === null ? 'No craft survived.' : 'No enemy craft survived.';
         const watch = h('button', { type: 'button', class: 'btn', onclick: () => { over.hidden = true; pauseBtn.focus(); } }, 'Keep watching');
         over.replaceChildren(h('h2', { id: 'obs-end-title' }, title), h('p', null, why + ' Battle time ' + fmtTime(endAt - 3) + '.'),
-          h('ul', null, b.players.map(p => h('li', null, p.name + ': ' + world.alive(p.team).length + ' of ' + world.crafts.filter(c => c.team === p.team).length + ' craft left'))),
+          h('ul', null, b.players.map(p => h('li', null, p.name + ': ' + SIM.survivors(world).filter(c => c.team === p.team).length + ' of ' + world.crafts.concat(world.aboard).filter(c => c.team === p.team).length + ' craft left'))),
           h('a', { class: 'btn btn-primary', href: '#/menu' }, 'Back to menu'), h('button', { type: 'button', class: 'btn', onclick: restart }, 'Restart'), watch);
         over.hidden = false; watch.focus(); announce(title + '. ' + why);
       }
-      function resetHud() { menu.close(); if (explain) { showPast(null); explain.reset(); } mindShown = null; stateShown = moreShown = fullShown = ''; openRows.clear(); ended = false; endAt = null; over.hidden = true; log.replaceChildren(); setFollow(false); lastInfo = 0; }
-      const body = h('div', { class: 'combat-body' }, stage, hud);     // the panel is a column beside the map
+      function resetHud() { menu.close(); weaponView.clear(); if (explain) { showPast(null); explain.reset(); } mindShown = null; stateShown = moreShown = fullShown = ''; openRows.clear(); othersOpen = false; ended = false; endAt = null; over.hidden = true; log.replaceChildren(); setFollow(false); lastInfo = 0; }
+      main.append(stage, rosterView.el, dock);
+      const body = h('div', { class: 'combat-body' }, main, hud);     // the dock lies over the map's bottom, the panel is a column beside them
+      /** Puts the console's views where this screen size has them. Runs at the start and when the screen is turned or resized across a limit. */
+      function layout() {
+        const small = phone.matches, views = [vitalsView.el, weaponView.el, buildView.el];
+        weaponView.clear(); STS.ui.tooltip.hide();
+        el.classList.toggle('is-phone', small);
+        el.classList.toggle('is-side', small && sideways.matches);
+        if (small) views.forEach((view, i) => tabs[i].panel.append(view)); else dockBody.append(...views);
+        if (small) followBtn.after(aboardView.el); else dock.insertBefore(aboardView.el, dockBody);
+        dock.hidden = small;
+        for (const t of tabs) if (PHONE_TABS.includes(t.id)) t.btn.hidden = !small;
+        tab = small ? 'vitals' : PHONE_TABS.includes(tab) ? 'decision' : tab; markTabs();
+        hud.open = !small;                                            // on a small screen it opens when asked for
+        rosterView.el.open = false;                                   // the fleet list starts folded on every screen
+        syncDock(); measure();
+      }
+      const onScreen = () => { layout(); lastInfo = 0; inspect(); };
+      phone.addEventListener('change', onScreen); sideways.addEventListener('change', onScreen);
+      const unwatch = () => { phone.removeEventListener('change', onScreen); sideways.removeEventListener('change', onScreen); };
       el.append(
         h('div', { class: 'bf-bar' },
           h('h1', null, 'Combat'),
@@ -405,22 +658,23 @@
             pauseBtn,
             h('div', { class: 'sim-scales', role: 'group', 'aria-label': 'Time scale' }, scaleBtns),
             restartBtn, viewSel,
-            h('label', { class: 'sim-check' }, overlayBox, 'Overlays'),
-            h('label', { class: 'sim-check' }, evaluationBox, 'Evaluation')),
+            h('div', { class: 'ui-fx' }, fxBtn, fxPanel)),
           b.demo ? null : h('a', { class: 'btn btn-link', href: b.back ? b.back.href : '#/deploy' }, b.back ? b.back.label : 'Back to deployment'),
-          h('a', { class: 'btn btn-link', href: '#/menu' }, 'Back to menu')),
+          h('a', { class: 'btn btn-link', href: '#/menu' }, 'Back to menu'),
+          camBtn, seedBox),
         body, live);
       stage.append(pastMarks[1].box, over);
+      layout();
       syncControls();
       explain = STS.ui.createExplain(stage, () => {
         const c = world.byId.get(picked), trace = past || (c && c.mind ? c.mind.traces[c.mind.traces.length - 1] || null : null);
-        return { world, craftId: picked, trace, historical: !!past, on: !!(evaluationBox.checked && trace && (past || c.condition !== 'destroyed')) };
+        return { world, craftId: picked, trace, historical: !!past, on: !!(applied.evaluation && trace && !c.aboard && (past || c.condition !== 'destroyed')) };
       });
-      stop = () => { menu.close(); explain.dispose(); world = null; };
+      stop = () => { unwatch(); STS.ui.tooltip.hide(); weaponView.dispose(); menu.close(); explain.dispose(); world = null; };
 
       if (!(STS.view.webglAvailable() && window.THREE)) {
         stage.append(h('p', { class: 'bf-error', role: 'alert' }, 'The battle cannot be drawn here (three.js or WebGL is missing).'));
-        [pauseBtn, restartBtn, ...scaleBtns].forEach(x => x.setAttribute('aria-disabled', 'true'));
+        [pauseBtn, restartBtn, seedInput, ...scaleBtns].forEach(x => x.setAttribute('aria-disabled', 'true'));
         return 'Combat';
       }
 
@@ -429,15 +683,33 @@
       let lastNow = null, shownSecond = -1;
       const labels = new Map();                  // id -> label last sent to the renderer (a label is redrawn only when its text changes)
       const specs = new Map();                   // models of ships from loadout files, built once
-      const specOf = c => { if (c.hull !== 'custom') return undefined; if (!specs.has(c.id)) specs.set(c.id, STS.shipModel.fromBlocks(c.hullDef.model.blocks, c.hullDef.model.cls)); return specs.get(c.id); };
-      const shipData = c => { const label = labelOf(world, c); labels.set(c.id, label); return { id: c.id, hull: c.hull, spec: specOf(c), team: c.team, x: c.x, y: c.y, heading: c.heading, speed: c.speed, state: c.jump ? 'jump' : c.condition, engines: c.systems.engines, removed: c.removed, shield: shieldOf(c), label }; };
+      // Randomized hull seed (Settings): a seed per craft, drawn from the battle's seed apart from the simulation's stream, so Restart keeps the hulls.
+      const randomHulls = STS.settings.get('randomHullSeed');
+      const hullSeedsFor = () => { const roll = STS.mapdef.rng((seedValue ^ 0x5eed) >>> 0); return new Map(world.crafts.map(c => [c.id, Math.floor(roll() * 4294967296)])); };
+      let hullSeeds = hullSeedsFor();
+      const specOf = c => {
+        if (c.hull !== 'custom' && !randomHulls) return undefined;                     // the standard model of the hull
+        if (!specs.has(c.id)) specs.set(c.id, c.hull === 'custom' ? STS.shipModel.fromBlocks(c.hullDef.model.blocks, c.hullDef.model.cls) : STS.shipModel.seededSpec(c.hull, hullSeeds.get(c.id)));
+        return specs.get(c.id);
+      };
+      const shipData = c => { const label = labelOf(world, c); labels.set(c.id, label); return { id: c.id, hull: c.hull, spec: specOf(c), team: c.team, trailColor: trailColours.get(c.id), x: c.x, y: c.y, heading: c.heading, speed: c.speed, state: c.jump ? 'jump' : c.condition, engines: c.systems.engines, removed: c.removed, aboard: false, shield: STS.sim.combatView.shieldLook(world, c), dangerZone: c.hullDef.dangerZone, label }; };
       function sync(full) {
         const a = clock.alpha();
-        for (const c of world.crafts) {
-          const x = c.prevX + (c.x - c.prevX) * a, y = c.prevY + (c.y - c.prevY) * a, label = labelOf(world, c), key = x + ',' + y + ',' + c.heading + ',' + c.condition + ',' + c.removed + ',' + (c.jump ? c.jump.phase : '') + ',' + (c.shield ? (c.systems.shield ? 1 : 0) + ':' + Math.round(c.shield.integrity * 4) : '') + ',' + label;
-          if (!full && drawn.get(c.id) === key) continue;
+        for (const c of world.aboard) {                      // in a hangar: not on the map until it is released
+          // consumed by its reactor, it is where its carrier was: the effects draw it there as the ball
+          const ball = !!(c.bloom && c.bloom.consumed), key = ball ? 'ball' : 'aboard';
+          if (drawn.get(c.id) === key) continue;
           drawn.set(c.id, key);
-          const patch = { x, y, heading: c.heading, speed: c.speed, state: c.jump ? 'jump' : c.condition, engines: c.systems.engines, removed: c.removed, shield: shieldOf(c) };
+          const at = ball ? { x: c.x, y: c.y, heading: world.byId.get(SIM.combatView.carriers(world, c)[0]).heading, speed: 0, engines: false } : null;
+          bf.updateShip(c.id, Object.assign({ removed: true, aboard: true, shield: null }, at));
+        }
+        for (const c of world.crafts) {
+          const x = c.prevX + (c.x - c.prevX) * a, y = c.prevY + (c.y - c.prevY) * a, label = labelOf(world, c), key = x + ',' + y + ',' + c.heading + ',' + c.condition + ',' + c.harm + ',' + c.removed + ',' + (c.jump ? c.jump.phase : '') + ',' + (c.shield ? (c.systems.shield ? 1 : 0) + ':' + Math.round(c.shield.integrity * 4) : '') + ',' + label;
+          const held = !full && bf.fx.holding(c.id);       // hit logically, but the shot has not been seen arriving
+          if (!full && !held && drawn.get(c.id) === key) continue;
+          drawn.set(c.id, held ? '' : key);
+          if (held) { bf.updateShip(c.id, { x, y, heading: c.heading, speed: c.speed, removed: c.removed, aboard: false }); continue; }
+          const patch = { x, y, heading: c.heading, speed: c.speed, state: c.jump ? 'jump' : c.condition, engines: c.systems.engines, removed: c.removed, aboard: false, shield: STS.sim.combatView.shieldLook(world, c) };
           if (labels.get(c.id) !== label) { labels.set(c.id, label); patch.label = label; }
           bf.updateShip(c.id, patch);
         }
@@ -447,7 +719,7 @@
         const said = [];
         for (const ev of world.events.drain()) {
           logEvent(ev);
-          bf.fx.event(ev);                                        // the effects play it when their clock reaches its time (step 11)
+          bf.fx.event(ev);                                        // the effects play it when their clock reaches its time
           if (ev.type === 'ShotFired') lastPair = { shooter: ev.shooterId, target: ev.targetId };
           else if (ev.type === 'CraftExploded') {
             const bloom = ev.kind === 'bloom';
@@ -479,15 +751,27 @@
         if (sec !== shownSecond) { shownSecond = sec; clockOut.textContent = fmtTime(world.time); }
         sync(false);
         inspect();
+        weaponView.tick(world, world.byId.get(picked), clock.alpha());      // bars move every frame, not only when inspect() runs
         checkEnd();
       }
-      function restart() {
+      /** A new seed starts the battle again: everything drawn from the seed (the run, trail colours, random hulls) follows it. */
+      function changeSeed() {
+        const v = Number(seedInput.value);
+        if (seedInput.value.trim() === '' || !Number.isInteger(v) || v < 0 || v > 0xffffffff) { seedInput.value = seedValue; announce('The seed must be a whole number from 0 to 4294967295.'); return; }
+        if (v === seedValue) return;
+        seedValue = v;
+        restart(true);
+        announce('Restarted from the beginning with seed ' + v + '.');
+      }
+      function restart(reseeded) {
         world = SIM.createWorld(b, seedValue, { autonomy: true });       // same seed, same start
+        if (reseeded === true) { trailColours = trailsFor(); hullSeeds = hullSeedsFor(); specs.clear(); }
         clock.reset(); drawn.clear(); labels.clear(); shownSecond = -1;
+        lastPair = null;
         bf.restoreRocks(); bf.fx.reset();
         bf.setShips(world.crafts.map(shipData));
         world.events.drain();
-        resetHud();
+        resetHud(); chooseMarker('');
         clockOut.textContent = fmtTime(0);
         announce('Restarted from the beginning with the same seed.');
       }
@@ -495,27 +779,97 @@
       let lastPair = null;                           // the latest shooter/target pair, framed by the engagement view
       const gfx = STS.ui.graphicsNotice(stage, 'The graphics were interrupted by the browser. The battle is paused and continues when they return; if it does not, reload the page.');
       bf = STS.view.createBattlefield(stage, {
-        getPair: () => lastPair,
-        onSelect: s => choose(s ? s.id : ''),           // a click on empty space (or Escape) deselects
-        onContext: at => { const on = at.id || at.ground; if (on && picked) { explain.release(); menu.open(picked, on, at); } },
-        onClick: (at, touch) => explain.click(at, touch),
+        getPair: () => lastPair && !world.byId.get(lastPair.shooter).aboard && !world.byId.get(lastPair.target).aboard ? lastPair : null,
+        onSelect: s => { if (marking) return; marked = s ? s.id : ''; choose(marked); },   // a click on empty space (or Escape) deselects
+        onContext: at => {
+          const on = at.id || at.ground;
+          if (on && picked && !world.byId.get(picked).aboard) { explain.release(); menuFrom = null; menu.open(picked, on, at); }      // aboard: the Power button
+        },
+        onClick(at, touch) {
+          if (explain.click(at, touch)) return true;
+          const id = !bf.pick(at.x, at.y, touch ? 26 : 18, true) && overlays.markerAt(at.x, at.y, touch);    // a craft wins over a label, a label over a wreck
+          chooseMarker(id || '');
+          return !!id;
+        },
         onFrame() { frame(); bf.setFxTime(world.time - world.dt * (1 - clock.alpha())); },
-        onDrawn() { if (explain && world) { overlays.draw(world, picked, overlayBox.checked, evaluationBox.checked, explain.marks(), past); explain.update(); } },
+        onDrawn() { if (world) showCamera();
+          if (explain && world) { overlays.pointMarker(summaryView.pointed()); overlays.draw(world, picked && !world.byId.get(picked).aboard ? picked : '', applied.overlays, applied.evaluation, explain.marks(), past, STS.settings.get('markers'), STS.settings.get('targetArrows') ? STS.settings.get('targetArrowOpacity') : 0, STS.settings.get('statusText'), tacticalOn());
+          explain.update(); } },
         onContextLost: gfx.lost, onContextRestored() { gfx.restored(); announce('The graphics are back. The battle continues.'); },
         onQuality(q) { announce('Graphics quality lowered to ' + q.name.toLowerCase() + ' to keep the battle smooth.'); },
         onFatal(e) {
           stage.append(h('p', { class: 'bf-error', role: 'alert' }, 'The battle stopped because of an error (' + STS.guard.describe(e) + '). Go back to the menu or reload the page.'));
-          [pauseBtn, restartBtn, ...scaleBtns].forEach(x => x.setAttribute('aria-disabled', 'true'));
+          [pauseBtn, restartBtn, seedInput, ...scaleBtns].forEach(x => x.setAttribute('aria-disabled', 'true'));
         }
       });
-      overlays = STS.ui.createOverlays(stage, bf);
+      overlays = STS.ui.createOverlays(stage, bf, { covered: coveredBottom, coveredRight,
+        beside: () => ({ width: rosterView.el.offsetWidth, height: rosterView.el.offsetHeight }) });
+      rosterView.tint(bf.teamColor);
       explain.attach(bf, overlays);
       bf.canvas.setAttribute('aria-label', 'Battlefield with the running battle');
-      bf.setOptions({ showZones: STS.settings.get('mapGrid') });     // grid off: no field at all, craft on black
+      bf.setOptions({ showZones: STS.settings.get('mapGrid'), selectedLabelsOnly: true, tacticalInfo: tacticalOn(), dangerZones: STS.settings.get('dangerZones') });     // grid off: no field at all, craft on black
       bf.setMap(map);
+      if (b.camera) bf.setCamera(b.camera);                       // the demo starts from its own view, not the whole-map fit
+      viewSel.value = bf.view;
       bf.setShips(world.crafts.map(shipData));
+      bf.warmUp();                                                // every shader is compiled now, not in the middle of the battle
       world.events.drain();
-      stop = () => { menu.close(); explain.dispose(); overlays.dispose(); world = null; };
+      const unhold = holdSpace(), release = keepControls();
+      stop = () => { unwatch(); unhold(); release(); STS.ui.tooltip.hide(); weaponView.dispose(); menu.close(); explain.dispose(); overlays.dispose(); world = null; };
+
+      /** The battle view keeps the controls: after a click on a control the focus goes back to it, and W A S D (with Q E) move the
+          camera wherever the focus is, except while text is typed. Returns the function that removes the listeners. */
+      function keepControls() {
+        const CAMERA = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE']);
+        const typing = el => !!el.matches && el.matches('textarea, [contenteditable="true"], input:not([type=button]):not([type=checkbox]):not([type=radio]):not([type=range])');
+        const back = () => bf.canvas.focus({ preventScroll: true });
+        let pointer = false;                                     // a list chosen with the keyboard keeps the focus
+        const listeners = {
+          pointerdown: () => { pointer = true; },
+          keydown: e => {
+            if (!CAMERA.has(e.code)) pointer = false;
+            if (!CAMERA.has(e.code) || e.ctrlKey || e.metaKey || e.altKey || e.target === bf.canvas || typing(e.target)) return;
+            e.preventDefault();                                  // a list must not jump to the letter
+            bf.holdKey(e.code, true);
+          },
+          keyup: e => { if (CAMERA.has(e.code)) bf.holdKey(e.code, false); },
+          blur: e => { if (e.target === window) CAMERA.forEach(code => bf.holdKey(code, false)); },
+          // mouse and touch only (detail 0 is a key press: a keyboard user keeps the place). Explanations, menus and a pinned
+          // tooltip need their focus: the tooltip closes when its trigger loses it.
+          click: e => {
+            const el = e.target.closest && e.target.closest('button, summary, label, input, [tabindex]');
+            if (!e.detail || !el || el === bf.canvas || typing(el) || el.closest('.target-menu, .ex-ask, [role="dialog"]')) return;
+            setTimeout(() => { if (bf && !STS.ui.tooltip.pinnedOn(el) && !typing(document.activeElement) && !document.activeElement.closest('.target-menu, [role="dialog"]')) back(); });
+          },
+          change: e => { if (pointer && e.target.matches('select')) back(); }
+        };
+        for (const [type, fn] of Object.entries(listeners)) window.addEventListener(type, fn, type !== 'click');
+        return () => { for (const [type, fn] of Object.entries(listeners)) window.removeEventListener(type, fn, type !== 'click'); };
+      }
+
+      /** Keyboards only (not touch devices): Tactical info while Space is down. Space is left to a text field, and to a control
+          reached with Tab, so that keyboard users can still press it. Returns the function that removes the listeners. */
+      function holdSpace() {
+        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return () => {};
+        let tabbing = false;
+        const set = on => { if (spaceHeld !== on) { spaceHeld = on; bf.setOptions({ tacticalInfo: tacticalOn() }); } };
+        const typing = el => el.matches('textarea, [contenteditable="true"], input:not([type=checkbox]):not([type=radio]):not([type=range])');
+        const listeners = {
+          pointerdown: () => { tabbing = false; },
+          keydown: e => {
+            if (e.key === 'Tab') { tabbing = true; return; }
+            if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+            const el = e.target;
+            if (el.matches && (typing(el) || (tabbing && el.matches('button, a, input, select, summary')))) return;
+            e.preventDefault();                                  // no page scroll, no press of the last clicked button
+            set(true);
+          },
+          keyup: e => { if (e.code === 'Space' && spaceHeld) { e.preventDefault(); set(false); } },
+          blur: e => { if (e.target === window) set(false); }  // the release would not arrive
+        };
+        for (const [type, fn] of Object.entries(listeners)) window.addEventListener(type, fn, true);
+        return () => { for (const [type, fn] of Object.entries(listeners)) window.removeEventListener(type, fn, true); };
+      }
       return 'Combat';
     },
     unmount() { if (stop) { stop(); stop = null; } if (bf) { bf.dispose(); bf = null; } }

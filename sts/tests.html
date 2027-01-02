@@ -29,8 +29,14 @@
 
 <script src="js/data/catalog.js"></script>
 <script src="js/data/maps.js"></script>
+<script src="js/data/demo-scenario.js"></script>
+<script src="js/data/presets.js"></script>
 <script src="js/data/balance.js"></script>
 <script src="js/data/decisions.js"></script>
+<script src="js/data/projectile-format.js"></script>
+<script src="js/data/projectile-legacy.js"></script>
+<script src="js/data/projectile-files.js"></script>
+<script src="js/data/projectile-library.js"></script>
 <script src="js/sim/rules.js"></script>
 <script src="js/sim/match.js"></script>
 <script src="js/sim/fleet.js"></script>
@@ -42,6 +48,7 @@
 <script src="js/sim/ai.js"></script>
 <script src="js/sim/demo.js"></script>
 <script src="js/sim/world.js"></script>
+<script src="js/sim/hangar.js"></script>
 <script src="js/sim/weapons.js"></script>
 <script src="js/sim/environment.js"></script>
 <script src="js/sim/damage.js"></script>
@@ -66,23 +73,42 @@
 <script src="js/sim/mind/role-detachment.js"></script>
 <script src="js/sim/mind/role-supply.js"></script>
 <script src="js/sim/mind/role-screening.js"></script>
+<script src="js/sim/mind/role-vanguard.js"></script>
+<script src="js/sim/mind/role-artillery.js"></script>
 <script src="js/sim/mind/run.js"></script>
 <script src="js/sim/mind/orders.js"></script>
 <script src="js/sim/mind/catalogue.js"></script>
 <script src="js/sim/mind/validate.js"></script>
 <script src="js/sim/role-library.js"></script>
+<script src="js/data/role-files.js"></script>
 <script src="js/sim/role-draft.js"></script>
 <script src="js/sim/observe.js"></script>
 <script src="js/sim/describe-actions.js"></script>
 <script src="js/sim/mind/describe.js"></script>
+<script src="js/sim/combat-view.js"></script>
 <script src="js/sim/runner.js"></script>
 <script src="js/sim/clock.js"></script>
 <script src="js/view/fxMath.js"></script>
+<script src="js/view/cometFx.js"></script>
+<script src="js/view/flightPath.js"></script>
+<script src="js/view/fxRibbon.js"></script>
+<script src="js/view/wakeFx.js"></script>
+<script src="js/view/bowWaveFx.js"></script>
+<script src="js/view/arcsFx.js"></script>
+<script src="js/view/neckFx.js"></script>
+<script src="js/view/plasmaCoreFx.js"></script>
+<script src="js/view/sparksFx.js"></script>
+<script src="js/view/forksFx.js"></script>
+<script src="js/view/phaseFx.js"></script>
+<script src="js/view/beamFx.js"></script>
+<script src="js/view/projectileStage.js"></script>
+<script src="js/view/effects.js"></script>
 <script src="js/view/perf.js"></script>
 <script src="js/core/guard.js"></script>
 <script src="js/core/settings.js"></script>
 <script src="js/tests/tests.js"></script>
 <script src="js/tests/ed-tests.js"></script>
+<script src="js/tests/projectile-tests.js"></script>
 <script>
   const results = STS.tests.run();
   const real = results.filter(r => !r.note), failed = real.filter(r => !r.ok);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browser check of the release build (step 16). Real three.js r128 and Chromium; needs Playwright for Python.
+"""Browser check of the release build (step 17). Real three.js r128 and Chromium; needs Playwright for Python.
 
   cd <project root>; (cd /some/dir && npm install three@0.128.0)
   python3 tools/browser-check.py --three /some/dir/node_modules/three [--shots out_dir]
@@ -7,7 +7,10 @@
 Serves sts/ on a local port and answers the two CDN hosts from the local copy of three (build/three.min.js and examples/js/...), so no network is needed.
 Chromium runs with the software renderer (swiftshader), so frame rates are far below a real GPU: the numbers printed are for orientation only.
 Checks: no page errors; menu, demo battle (desktop and phone); the error banner; a screen that fails to mount; a missing core script; lazy damage textures;
-graphics lost and restored; decision popups and explanations (mouse, touch, keyboard); decision history (paused and running); a frame loop that keeps failing; phone layout (no sideways scroll, tap targets, 30 fps start). Exit code 1 if a check fails."""
+graphics lost and restored; decision popups and explanations (mouse, touch, keyboard); decision history (paused and running); a frame loop that keeps failing;
+the craft console, its tooltips and the weapon group highlight (mouse, keyboard, touch); the sheet and the roster drawer on a phone, upright and sideways, and turning the screen;
+the hangar's popup with its order list and cargo (mouse, keyboard, touch);
+a projectile at the format limits in the preview and in battle on a phone-sized screen, and projectile export and import; phone layout (no sideways scroll, tap targets, 30 fps start). Exit code 1 if a check fails."""
 import argparse, functools, http.server, os, re, sys, threading, time
 from playwright.sync_api import sync_playwright
 
@@ -55,23 +58,31 @@ def shot(page, name):
 def start_demo(page, wait=2500):
     page.goto(BASE + '#/demo'); page.wait_for_selector('canvas.bf-canvas'); page.wait_for_timeout(wait)
 
+def decision_tab(page):
+    # on a small screen the open sheet starts on Vitals
+    if page.is_visible('#obs-tab-vitals'): page.click('#obs-tab-decision')
+
 def start_space_menus(page):
-    # S44h: keeps the battlefield object, so that the check can find the screen position of a ship and of empty space
+    # keeps the battlefield object, so that the check can find the screen position of a ship and of empty space
     page.goto(BASE + '#/menu'); page.wait_for_timeout(300)
     page.evaluate("(() => { const make = STS.view.createBattlefield; STS.view.createBattlefield = (...a) => (window.__bf = make(...a)); location.hash = '#/demo'; })()")
     page.wait_for_selector('canvas.bf-canvas'); page.wait_for_timeout(1500)
     page.click('.sim-controls button:has-text("Pause")')
-    if not page.evaluate("document.querySelector('.obs').open"): page.click('.obs summary')
+    if not page.evaluate("document.querySelector('.obs').open"): page.click('.obs > summary')
+    decision_tab(page)
     craft = page.eval_on_selector('select[aria-label="Inspect craft"]', 'e => e.options[1].value')
     page.select_option('select[aria-label="Inspect craft"]', craft); page.wait_for_timeout(400)
-    if page.viewport_size['width'] < 600: page.click('.obs summary'); page.wait_for_timeout(400)
+    if page.viewport_size['width'] < 600: page.click('.obs > summary'); page.wait_for_timeout(400)
+    # the demo's opening camera leaves some craft outside the picture: 0 fits the whole map
+    page.focus('canvas.bf-canvas'); page.keyboard.press('0'); page.wait_for_timeout(600)
     return craft
 
 def screen_point(page, ship, radius=26):
-    # a page point of the canvas, not covered by anything, where pick() gives `ship` (None: empty map); the middle of the hits
+    # a page point of the canvas, not covered by anything, where pick() gives `ship` (None: empty map); the middle of the hits.
+    # A score label or sample point drawn there takes the click (the ship may have moved under it), so such points are left out
     return page.evaluate("""([id, radius]) => { const c = window.__bf.canvas, r = c.getBoundingClientRect(), hits = [];
       for (let y = 20; y < r.height - 20; y += 4) for (let x = 20; x < r.width - 20; x += 4)
-        if (window.__bf.pick(x, y, radius) === id && window.__bf.groundAt(x, y) && document.elementFromPoint(r.left + x, r.top + y) === c) hits.push({ x: r.left + x, y: r.top + y });
+        if (window.__bf.pick(x, y, radius) === id && !(window.__ov && window.__ov.hit(x, y, false, true)) && window.__bf.groundAt(x, y) && document.elementFromPoint(r.left + x, r.top + y) === c) hits.push({ x: r.left + x, y: r.top + y });
       return hits[Math.floor(hits.length / 2)] || null; }""", [ship, radius])
 
 def start_explanations(page):
@@ -82,17 +93,86 @@ def start_explanations(page):
     page.wait_for_selector('canvas.bf-canvas'); page.wait_for_timeout(1000)
     page.click('button[aria-label="Time scale 5 times"]'); page.wait_for_timeout(5000)
     page.click('.sim-controls button:has-text("Pause")')
-    if not page.evaluate("document.querySelector('.obs').open"): page.click('.obs summary')
+    if not page.evaluate("document.querySelector('.obs').open"): page.click('.obs > summary')
+    decision_tab(page)
     ids = page.eval_on_selector('select[aria-label="Inspect craft"]', 'e => [...e.options].slice(1).map(o => o.value)')
     for attempt in range(8):                  # the seed differs from run to run: run on until a latest decision has sample points
         for craft in ids:
             page.select_option('select[aria-label="Inspect craft"]', craft); page.wait_for_timeout(350)
             page.eval_on_selector('.obs-mind', 'e => e.open = true')
             if 'sample points (' in page.inner_text('.obs-mind'):
-                if page.viewport_size['width'] < 600: page.click('.obs summary'); page.wait_for_timeout(300)
+                if page.viewport_size['width'] < 600: page.click('.obs > summary'); page.wait_for_timeout(300)
                 return craft
         page.click('.sim-controls button:has-text("Resume")'); page.wait_for_timeout(1500); page.click('.sim-controls button:has-text("Pause")')
     return None
+
+def start_close(page):
+    # the demo fleets moved within reach of each other, all Combat: Basic, so that targets are ranked and weapons ordered at once
+    page.goto(BASE + '#/menu'); page.wait_for_timeout(300)
+    page.evaluate("""(() => { const make = STS.view.createBattlefield; STS.view.createBattlefield = (...a) => (window.__bf = make(...a));
+      const over = STS.ui.createOverlays; STS.ui.createOverlays = (...a) => (window.__ov = over(...a));
+      const b = STS.demo.createBattle();
+      b.crafts.forEach((c, i) => { c.x = b.width / 2 + (c.team ? 350 : -350); c.y = b.height / 2 + (i % 4 - 2) * 250; c.config = Object.assign({}, c.config, { role: 'frontline' }); });
+      STS.state.battle = b; location.hash = '#/combat'; })()""")
+    page.wait_for_selector('canvas.bf-canvas'); page.wait_for_timeout(1000)
+
+def start_hangar(page):
+    # every craft idle, so that nothing moves or fires. p1's first craft is a carrier with one craft and a second carrier aboard, which
+    # carries one itself; its running Take in lists two craft far out of range, so both stay listed. Returns their ids
+    page.goto(BASE + '#/menu'); page.wait_for_timeout(300)
+    page.evaluate("""(() => { const b = STS.demo.createBattle(), own = b.crafts.filter(c => !c.team);
+      b.crafts.forEach(c => { c.config = Object.assign({}, c.config, { role: 'idle' }); });
+      for (const c of own.slice(0, 2)) { c.hull = 'bastion'; delete c.hullDef; c.equipment = ['hangar', 'c1_reactor', 'c1_battery']; }
+      own.slice(2, 4).forEach(c => { c.hull = 'firefly'; delete c.hullDef; });
+      own.slice(4, 6).forEach((c, i) => { c.x = own[0].x + 3000; c.y = own[0].y + i * 200; });
+      const step = STS.sim.step; STS.sim.step = w => { window.__world = w; return step(w); };
+      STS.state.battle = b; location.hash = '#/combat'; })()""")
+    page.wait_for_selector('canvas.bf-canvas'); page.wait_for_function('window.__world')
+    ids = page.evaluate("""(() => { const w = window.__world, o = w.crafts.filter(c => !c.team).map(c => c.id), S = STS.sim;
+      const [carrier, inner, small, deep, far1, far2] = o, bay = id => w.byId.get(id).hangars[0].id;
+      const done = [S.store(w, deep, inner, bay(inner)), S.store(w, inner, carrier, bay(carrier)), S.store(w, small, carrier, bay(carrier)),
+        S.actions.set(w, carrier, { type: 'takeIn', slot: 'hangar:' + bay(carrier), params: { targetIds: [far1, far2] } })];
+      return { carrier, inner, small, deep, far1, far2, refused: done.filter(r => !r.ok).map(r => r.reason) }; })()""")
+    page.click('.sim-controls button:has-text("Pause")')
+    if page.viewport_size['width'] < 600: page.tap('.obs > summary'); page.wait_for_timeout(300)      # the dropdown is in the sheet
+    page.select_option('select[aria-label="Inspect craft"]', ids['carrier']); page.wait_for_timeout(600)
+    return ids
+
+def order_of(page, carrier): return page.evaluate('id => window.__world.byId.get(id).hangars[0].targets.slice()', carrier)
+
+AIMED_CARD = '.wg:has(.wg-head:has-text("\u2192"))'                # a weapon group that is after somebody
+
+def find_aiming_craft(page):
+    # leaves the battle paused with a craft chosen whose console has a group with a target; None if none turns up
+    ids = page.eval_on_selector('select[aria-label="Inspect craft"]', 'e => [...e.options].slice(1).map(o => o.value)')
+    page.click('button[aria-label="Time scale 5 times"]')
+    for attempt in range(30):
+        page.wait_for_timeout(1500); page.click('.sim-controls button:has-text("Pause")')
+        for craft in ids:
+            page.select_option('select[aria-label="Inspect craft"]', craft); page.wait_for_timeout(300)
+            if page.locator(AIMED_CARD).count(): return craft
+        page.click('.sim-controls button:has-text("Resume")')
+    return None
+
+def linked(page):
+    # is the line from a weapon group to its target drawn
+    page.wait_for_timeout(500)
+    return page.evaluate("getComputedStyle(document.querySelector('.bf-link')).display !== 'none'")
+
+def tab_to(page, sel):
+    # focus as the keyboard gives it: one step back and forward again, so that :focus-visible holds
+    page.focus(sel + ' >> nth=0'); page.keyboard.press('Shift+Tab'); page.keyboard.press('Tab'); page.wait_for_timeout(300)
+
+def tip_state(page):
+    # the open tooltip against the window and against what it describes
+    return page.evaluate("""(() => { const t = document.querySelector('#sts-tip'); if (!t || t.hidden) return null;
+      const r = t.getBoundingClientRect(), trigger = document.querySelector('[aria-describedby~="sts-tip"], [aria-haspopup="dialog"][aria-expanded="true"]'), a = trigger.getBoundingClientRect();
+      return { inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5,
+        clear: r.right <= a.left + 0.5 || r.left >= a.right - 0.5 || r.bottom <= a.top + 0.5 || r.top >= a.bottom - 0.5,
+        stats: t.querySelectorAll('.tip-stats dt').length, pinned: t.classList.contains('tip-pinned') }; })()""")
+
+def canvas_size(page): return page.evaluate('[window.__bf.canvas.clientWidth, window.__bf.canvas.clientHeight]')
+def no_sideways_scroll(page): return page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
 
 # a page point of a clickable map object on the uncovered canvas, preferably a sample point
 FIND_OBJECT = """() => { const c = window.__bf.canvas, r = c.getBoundingClientRect(); let other = null;
@@ -133,13 +213,13 @@ with sync_playwright() as pw:
     start_demo(page)
     check('demo battle draws a canvas', page.locator('canvas.bf-canvas').count() == 1)
     check('the simulation clock runs', sim_clock(page) != '00:00', sim_clock(page))
-    check('no ray texture before anything was hit on a hull', page.evaluate('window.__rayTex') == 0)
+    check('before any hull hit the only ray texture is the shader warm-up\'s', page.evaluate('window.__rayTex') == 1, page.evaluate('window.__rayTex'))
     check('the header has no statistics, camera panel or quality selector', not any(page.locator(s).count() for s in ['.sim-stats', '.cam-panel', 'select[aria-label="Graphics quality"]']))
     check('the header has no Advanced box and no fps selector', page.locator('text=Advanced').count() == 0 and page.locator('select[aria-label="Frame rate cap"]').count() == 0)
     page.click('button[aria-label="Time scale 5 times"]'); page.wait_for_timeout(9000)
     shot(page, 'desktop-combat')
     check('a battle at 5x for a while raised no errors', not page.errs, page.errs[:3])
-    check('the first hull hit made the ray texture (once)', page.evaluate('window.__rayTex') in (0, 1), page.evaluate('window.__rayTex'))
+    check('the battle makes its own ray texture at most once', page.evaluate('window.__rayTex') in (1, 2), page.evaluate('window.__rayTex'))
     # graphics lost and restored
     t0 = sim_clock(page)
     page.evaluate("window.__ext = document.querySelector('canvas.bf-canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); window.__ext.loseContext()")
@@ -195,7 +275,7 @@ with sync_playwright() as pw:
     shot(page, 'role-applied')
     check('the role switch raised no errors', not page.errs, page.errs[:3])
     page.click('button:has-text("Pause")'); page.wait_for_timeout(400)
-    page.eval_on_selector('.obs-mind', 'e => e.open = true')              # the list is inside the Mind block (S46)
+    page.eval_on_selector('.obs-mind', 'e => e.open = true')              # the list is inside the Mind block
     check('debug mode: tasks and actions are listed with Cancel', page.locator('.obs-tasks li button').count() > 0, page.inner_text('.obs-tasks'))
     n = page.locator('.obs-tasks li').count()
     page.evaluate("window.__btn = document.querySelector('.obs-tasks button')"); page.wait_for_timeout(600)
@@ -216,6 +296,8 @@ with sync_playwright() as pw:
         kw = dict(viewport={'width': 390, 'height': 844}, device_scale_factor=3, is_mobile=True, has_touch=True) if phone else dict(viewport={'width': 1280, 'height': 800})
         page = new_page(browser, **kw)
         craft = start_space_menus(page)
+        # the console and the roster lie over the map and may cover the craft that is to be pressed: both are put away
+        if not phone: page.uncheck('.dock-head input'); page.wait_for_timeout(300)
         cdp = page.context.new_cdp_session(page) if phone else None
         def open_at(ship):
             p = screen_point(page, ship, 26 if phone or ship is None else 18)   # the radius the press itself uses
@@ -249,7 +331,9 @@ with sync_playwright() as pw:
         press('.tm-cell[aria-label*="Switch off"][aria-disabled="false"] >> nth=0')
         check(how + ': Switch off orders a power action', page.locator('.target-menu').count() == 0 and 'Switch off' in listed(), listed())
         open_at(craft)
-        check(how + ': while it switches every cell is busy', page.locator('.tm-cell[aria-disabled="false"]').count() == 0 and 'busy' in page.inner_text('.target-menu'), page.inner_text('.target-menu'))
+        # the hull row is left out: its two cells are debug commands, which stay available during a switch
+        on = page.eval_on_selector_all('.tm-cell[aria-disabled="false"]', 'all => all.map(e => e.getAttribute("aria-label"))')
+        check(how + ': while it switches every part cell is busy', len(on) == 2 and 'destroy now' in on[0] and 'reactor bloom' in on[1] and 'busy' in page.inner_text('.target-menu'), (on, page.inner_text('.target-menu')))
         shot(page, how + '-busy')
         check(how + ': the menus raised no errors', not page.errs, page.errs[:3])
         page.close()
@@ -260,7 +344,7 @@ with sync_playwright() as pw:
         kw = dict(viewport={'width': 390, 'height': 844}, device_scale_factor=3, is_mobile=True, has_touch=True) if phone else dict(viewport={'width': 1280, 'height': 800})
         page = new_page(browser, **kw)
         craft = start_explanations(page)
-        if phone: page.click('.obs summary'); page.wait_for_timeout(300)      # open the inspector again
+        if phone: page.click('.obs > summary'); page.wait_for_timeout(300)      # open the inspector again
         press = lambda sel: page.tap(sel) if phone else page.click(sel)
         page.click('.sim-controls button:has-text("Resume")')
         rows = '.obs-hist button'
@@ -333,7 +417,10 @@ with sync_playwright() as pw:
         box = lambda sel: page.evaluate(BOX, sel)
         picked = lambda: page.input_value('select[aria-label="Inspect craft"]')
         p = page.evaluate(FIND_OBJECT)
+        if p is None:                                      # none in the demo's opening picture: fit the whole map
+            page.focus('canvas.bf-canvas'); page.keyboard.press('0'); page.wait_for_timeout(600); p = page.evaluate(FIND_OBJECT)
         check(how + ': a map object can be pointed at', p is not None)
+        if p is None: page.close(); continue              # seen now and then: the rest of this part has nothing to point at
         if phone:
             page.touchscreen.tap(p['x'], p['y'])
         else:
@@ -367,7 +454,10 @@ with sync_playwright() as pw:
         else:
             page.click('.poi-pop .ex-close'); page.wait_for_timeout(200)
             page.mouse.click(p['x'], p['y']); page.wait_for_selector('.poi-pop.ex-frozen'); page.wait_for_timeout(200)
-            before = box('.poi-pop'); c = page.evaluate("(() => { const r = window.__bf.canvas.getBoundingClientRect(); return { x: r.left + 200, y: r.top + r.height - 120 }; })()")
+            before = box('.poi-pop')   # the drag must start and end on bare picture: the craft console lies over the bottom of the map
+            c = page.evaluate("""() => { const el = window.__bf.canvas, r = el.getBoundingClientRect(), bare = (x, y) => document.elementFromPoint(x, y) === el;
+              for (let y = r.top + 80; y < r.bottom; y += 20) for (let x = r.left + 20; x < r.right - 170; x += 40) if (bare(x, y) && bare(x + 150, y - 40)) return { x, y };
+              return null; }""")
             page.mouse.move(c['x'], c['y']); page.mouse.down(button='right'); page.mouse.move(c['x'] + 150, c['y'] - 40, steps=5); page.mouse.up(button='right'); page.wait_for_timeout(500); after = box('.poi-pop')
             check('mouse: the popup follows a pan of the map', (before['x'], before['y']) != (after['x'], after['y']), (before, after))
             page.mouse.wheel(0, -500); page.wait_for_timeout(600); zoomed = box('.poi-pop')
@@ -376,7 +466,7 @@ with sync_playwright() as pw:
         page.wait_for_timeout(200)
         check(how + ': the close button releases it', not page.is_visible('.poi-pop'))
         # keyboard: the ranked lists of the Mind block
-        if phone and not page.evaluate("document.querySelector('.obs').open"): page.click('.obs summary')
+        if phone and not page.evaluate("document.querySelector('.obs').open"): page.click('.obs > summary')
         page.eval_on_selector('.obs-mind', 'e => e.open = true'); page.wait_for_timeout(300)
         rows = page.locator('.obs-mind .ex-row')
         check(how + ': the Mind block lists sample points', rows.count() > 0 and 'sample points (' in page.inner_text('.obs-mind'))
@@ -402,14 +492,7 @@ with sync_playwright() as pw:
 
     print('Decision explanations, candidate targets')
     page = new_page(browser, viewport={'width': 1280, 'height': 800})
-    page.goto(BASE + '#/menu'); page.wait_for_timeout(300)
-    # the demo fleets moved within reach of each other, all Combat: Basic, so that targets are ranked at once
-    page.evaluate("""(() => { const make = STS.view.createBattlefield; STS.view.createBattlefield = (...a) => (window.__bf = make(...a));
-      const over = STS.ui.createOverlays; STS.ui.createOverlays = (...a) => (window.__ov = over(...a));
-      const b = STS.demo.createBattle();
-      b.crafts.forEach((c, i) => { c.x = b.width / 2 + (c.team ? 350 : -350); c.y = b.height / 2 + (i % 4 - 2) * 250; c.config = Object.assign({}, c.config, { role: 'frontline' }); });
-      STS.state.battle = b; location.hash = '#/combat'; })()""")
-    page.wait_for_selector('canvas.bf-canvas'); page.wait_for_timeout(1000)
+    start_close(page)
     craft = page.eval_on_selector('select[aria-label="Inspect craft"]', 'e => e.options[1].value')
     page.select_option('select[aria-label="Inspect craft"]', craft); page.eval_on_selector('.obs-mind', 'e => e.open = true')
     page.wait_for_function('document.querySelector(".obs-mind").textContent.includes("candidate targets")', timeout=90000)
@@ -449,7 +532,7 @@ with sync_playwright() as pw:
     page.goto(BASE + '#/demo'); page.wait_for_selector('.bf-error')
     check('the combat screen explains it and the banner stays away', 'cannot be drawn' in page.inner_text('.bf-error') and page.locator('#sts-guard').count() == 0)
     page.errs[:] = [e for e in page.errs if 'ERR_FAILED' not in e and 'Failed to load' not in e]; before = len(page.errs)
-    if not page.evaluate("document.querySelector('.obs').open"): page.click('.obs summary')
+    if not page.evaluate("document.querySelector('.obs').open"): page.click('.obs > summary')
     page.select_option('select[aria-label="Inspect craft"]', index=1); page.wait_for_timeout(400)
     check('without a picture a craft can still be inspected', page.locator('.obs-mind').is_visible() and len(page.errs) == before and page.locator('#sts-guard').count() == 0, page.errs[before:][:3])
     page.close()
@@ -463,19 +546,19 @@ with sync_playwright() as pw:
         check(route + ': every button and field is at least 44 px tall', not small, small[:4])
     shot(page, 'phone-menu')
     start_demo(page)
-    page.click('.obs summary'); page.select_option('select[aria-label="Inspect craft"]', index=1); page.wait_for_timeout(500)
+    page.click('.obs > summary'); decision_tab(page); page.select_option('select[aria-label="Inspect craft"]', index=1); page.wait_for_timeout(500)
     check('phone: the Role dropdown is at least 44 px tall and inside the screen', page.evaluate("(() => { const r = document.querySelector('#obs-role').getBoundingClientRect(); return r.height >= 43.5 && r.left >= 0 && r.right <= innerWidth; })()"), page.evaluate("JSON.stringify(document.querySelector('#obs-role').getBoundingClientRect())"))
     shot(page, 'phone-role')
     page.wait_for_function('document.querySelector(".obs-tasks button")', timeout=60000)
     page.eval_on_selector('.obs-mind', 'e => e.open = true')
     check('phone: Cancel is at least 44 px tall and inside the screen', page.evaluate("(() => { const r = document.querySelector('.obs-tasks button').getBoundingClientRect(); return r.height >= 43.5 && r.left >= 0 && r.right <= innerWidth; })()"))
     shot(page, 'phone-tasks')
-    page.click('.obs summary')
+    page.click('.obs > summary')
     check('phone: the touch screen matches (pointer: coarse)', page.evaluate("matchMedia('(pointer: coarse)').matches"))
     check('phone: the frame rate cap starts at 30', page.evaluate("STS.settings.get('maxFps')") == 30)
     check('phone: combat, no sideways scroll, page does not scroll', page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1 && document.documentElement.scrollHeight <= innerHeight + 1'), page.evaluate('[document.documentElement.scrollWidth, document.documentElement.scrollHeight]'))
-    small = page.evaluate("[...document.querySelectorAll('.bf-bar .btn, .bf-bar select')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5).map(e => (e.getAttribute('aria-label') || e.textContent) + ':' + Math.round(e.getBoundingClientRect().height))")
-    check('phone: the battle controls are at least 44 px tall', not small, small[:6])
+    small = page.evaluate("[...document.querySelectorAll('.bf-bar .btn, .bf-bar select')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 40.5).map(e => (e.getAttribute('aria-label') || e.textContent) + ':' + Math.round(e.getBoundingClientRect().height))")
+    check('phone: the battle controls are at least 41 px tall (the lowered header)', not small, small[:6])
     page.wait_for_timeout(4000); shot(page, 'phone-combat')
     # one real touch: a tap on the canvas must not raise errors; a two finger pinch must zoom
     page.errs.clear()
@@ -501,7 +584,385 @@ with sync_playwright() as pw:
     check('landscape: the header leaves most of the screen to the picture', h < 390 * 0.4, h)
     check('landscape: the inspector starts closed, so it does not cover the map', page.evaluate("!document.querySelector('.obs').open"))
     check('landscape: nothing scrolls', page.evaluate('document.documentElement.scrollHeight <= innerHeight + 1'))
+    check('landscape: the fleet roster is a closed drawer', page.is_visible('.fleets > summary') and not page.is_visible('.fl-row'))
     page.close()
+
+    print('Fleet roster 1280 x 720')
+    page = new_page(browser, viewport={'width': 1280, 'height': 720})
+    start_space_menus(page)
+    state = """() => ({ sel: document.querySelector('select[aria-label="Inspect craft"]').value, width: window.__bf.canvas.clientWidth,
+      pressed: [...document.querySelectorAll('.fl-row[aria-pressed="true"]')].map(e => e.dataset.craft).join() })"""
+    ids = page.eval_on_selector('select[aria-label="Inspect craft"]', 'e => [...e.options].slice(1).map(o => o.value)')
+    listed = page.eval_on_selector_all('.fl-row', 'e => e.map(x => x.dataset.craft)')
+    check('roster: a row for every craft', sorted(listed) == sorted(ids), listed)
+    check('roster: starts folded', not page.is_visible('.fl-row'))
+    page.click('.fleets > summary'); page.wait_for_timeout(300)
+    width = page.evaluate(state)['width']
+    page.click('.fl-row[data-craft="%s"]' % ids[-1]); page.wait_for_timeout(400); s = page.evaluate(state)
+    check('roster: a click on a row chooses the craft', s['sel'] == ids[-1] and s['pressed'] == ids[-1], s)
+    page.select_option('select[aria-label="Inspect craft"]', ids[1]); page.wait_for_timeout(400); s = page.evaluate(state)
+    check('roster: follows the dropdown', s['pressed'] == ids[1], s)
+    page.click('.ui-fx .btn'); page.uncheck('#obs-evaluation'); page.click('.ui-fx-panel .btn'); page.wait_for_timeout(300)   # no score label over the ship
+    # any craft in sight will do: where they start differs from run to run, and the console or the roster may lie over some
+    other, at = next(((i, p) for i in ids if i != ids[1] for p in [screen_point(page, i, radius=4)] if p), (None, None))
+    if at: page.mouse.click(at['x'], at['y']); page.wait_for_timeout(400)
+    s = page.evaluate(state)
+    check('roster: follows a click on the map', bool(at) and s['pressed'] == other and s['sel'] == other, s)
+    page.click('.fleets > summary'); page.wait_for_timeout(300)
+    check('roster: folds away without resizing the map', not page.is_visible('.fl-row') and page.evaluate(state)['width'] == width)
+    shot(page, 'roster')
+    check('roster: no page errors', not page.errs, page.errs)
+    page.close()
+
+    page = new_page(browser, viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    start_demo(page)
+    check('phone: the fleet roster is a closed drawer', page.is_visible('.fleets > summary') and not page.is_visible('.fl-row'))
+    page.close()
+    print('Craft console, tooltip and group highlight, 1280 x 720')
+    page = new_page(browser, viewport={'width': 1280, 'height': 720})
+    start_close(page)
+    check('console: folded until a craft is chosen', not page.is_visible('.dock-body'))
+    size = canvas_size(page)
+    craft = find_aiming_craft(page)
+    check('console: a craft has a weapon group with a target', craft is not None)
+    check('console: it shows vitals, weapons and build, without the small screen tabs', all(page.is_visible('.dock ' + s) for s in ['.vitals', '.weapons', '.build']) and not page.is_visible('#obs-tab-vitals'))
+    check('console: it lies over the map and does not resize it', canvas_size(page) == size, (size, canvas_size(page)))
+    page.uncheck('.dock-head input'); page.wait_for_timeout(300)
+    check('console: Display folds it, the map keeps its size', not page.is_visible('.dock-body') and canvas_size(page) == size, canvas_size(page))
+    page.check('.dock-head input'); page.wait_for_timeout(300)
+    check('console: Display brings it back', page.is_visible('.build'))
+    shot(page, 'console')
+    for what, sel in [('part', '.build .part'), ('weapon group', AIMED_CARD)]:
+        page.hover(sel + ' >> nth=0'); page.wait_for_timeout(500); t = tip_state(page)
+        check('tooltip, %s: hover opens it with stats, inside the window, beside its trigger' % what, t and t['inside'] and t['clear'] and t['stats'] > 0 and not t['pinned'], t)
+        if what == 'part':
+            page.hover('#sts-tip'); page.wait_for_timeout(500)
+            check('tooltip, %s: it stays under the pointer' % what, tip_state(page) is not None)
+        else:       # it lies over the next card: the pointer goes through it
+            b = page.locator('#sts-tip').bounding_box(); page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] / 2); page.wait_for_timeout(500)
+            check('tooltip, %s: the pointer goes through it and it closes' % what, page.evaluate("(() => { const t = document.querySelector('#sts-tip'); return t.hidden || !t.matches(':hover'); })()")
+                  and not page.evaluate("document.querySelector('.wg').matches('[aria-describedby~=sts-tip]')"))
+        page.mouse.move(2, 2); page.wait_for_timeout(500)
+        check('tooltip, %s: it closes when the pointer leaves' % what, tip_state(page) is None)
+        page.click(sel + ' >> nth=0'); page.mouse.move(2, 2); page.wait_for_timeout(500); t = tip_state(page)
+        check('tooltip, %s: a click pins it' % what, t and t['pinned'], t)
+        page.keyboard.press('Escape'); page.wait_for_timeout(200)
+        check('tooltip, %s: Escape closes it and the craft stays chosen' % what, tip_state(page) is None and page.input_value('select[aria-label="Inspect craft"]') == craft)
+        page.evaluate('document.activeElement.blur()'); tab_to(page, sel)
+        check('tooltip, %s: keyboard focus opens it' % what, tip_state(page) is not None)
+        page.keyboard.press('Escape'); page.evaluate('document.activeElement.blur()'); page.wait_for_timeout(200)
+    check('console: the scrollbar has a reserved place, so it cannot re-wrap the cards', page.eval_on_selector('.dock-body', 'e => getComputedStyle(e).scrollbarGutter') == 'stable')
+    check('highlight: no line while nothing is pointed at', not linked(page))
+    page.hover(AIMED_CARD + ' >> nth=0')
+    check('highlight: pointing at a group draws the line and marks the card', linked(page) and page.locator('.wg.aimed').count() == 1)
+    shot(page, 'highlight')
+    page.mouse.move(2, 2)
+    check('highlight: it goes when the pointer leaves', not linked(page) and page.locator('.wg.aimed').count() == 0)
+    tab_to(page, AIMED_CARD)
+    check('highlight: keyboard focus draws it', linked(page))
+    page.select_option('select[aria-label="Inspect craft"]', '')
+    check('highlight: it goes with the craft', not linked(page))
+    page.select_option('select[aria-label="Inspect craft"]', craft); page.wait_for_timeout(400)
+    tab_to(page, AIMED_CARD); page.click('.sim-controls button:has-text("Restart")')
+    check('highlight: Restart clears it', not linked(page))
+    check('console checks raised no errors', not page.errs, page.errs[:3])
+    page.close()
+
+    for width, height in [(390, 844), (844, 390)]:
+        side = width > height
+        how = 'sheet %d x %d' % (width, height)
+        print('Sheet and drawer, touch, %d x %d' % (width, height))
+        page = new_page(browser, viewport={'width': width, 'height': height}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        start_close(page)
+        size = canvas_size(page)
+        page.tap('.obs > summary'); page.wait_for_timeout(400)
+        check(how + ': opened before a craft is chosen, it asks for one', 'Choose a craft' in page.inner_text('#obs-panel-vitals'))
+        craft = find_aiming_craft(page)
+        check(how + ': a craft has a weapon group with a target', craft is not None)
+        tabs = page.eval_on_selector_all('.obs-tab', 'all => all.filter(b => b.offsetParent).map(b => [b.id, b.getBoundingClientRect().height])')
+        check(how + ': five tabs, each at least 44 px tall', [t[0][8:] for t in tabs] == ['vitals', 'weapons', 'build', 'decision', 'log'] and all(t[1] >= 43.5 for t in tabs), tabs)
+        sheet, area = [page.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.left, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; }", s) for s in ['.obs', '.combat-body']]
+        if side: check(how + ': the sheet stands at the right side, about 45% wide', abs(sheet['right'] - area['right']) <= 1 and 0.4 <= sheet['w'] / area['w'] <= 0.47, (sheet, area))
+        else: check(how + ': the sheet lies at the bottom, at most about 45% tall', abs(sheet['bottom'] - area['bottom']) <= 1 and sheet['h'] / area['h'] <= 0.47, (sheet, area))
+        check(how + ': the sheet does not resize the map, nothing scrolls sideways', canvas_size(page) == size and no_sideways_scroll(page), (size, canvas_size(page)))
+        check(how + ': the console under the map is not used', not page.is_visible('.dock'))
+        for tab, sel in [('vitals', '.vitals'), ('weapons', '.weapons'), ('build', '.build')]:
+            page.tap('#obs-tab-' + tab); page.wait_for_timeout(300)
+            check(how + ': the %s tab shows its view alone' % tab, page.is_visible('#obs-panel-%s %s' % (tab, sel)) and page.locator('.obs-panel:visible').count() == 1 and no_sideways_scroll(page))
+            shot(page, 'sheet-%d-%s' % (width, tab))
+        page.tap('.build .part >> nth=0'); page.wait_for_timeout(400); t = tip_state(page)
+        check(how + ': a tap pins the tooltip of a part, inside the window', t and t['pinned'] and t['inside'] and t['stats'] > 0, t)
+        page.tap('.build .part >> nth=0'); page.wait_for_timeout(300)
+        check(how + ': a second tap closes it', tip_state(page) is None)
+        # the tooltip may lie over the tabs, so the press elsewhere is on the header
+        page.tap('.build .part >> nth=0'); page.wait_for_timeout(400)
+        if not side: shot(page, 'sheet-%d-tooltip' % width)
+        page.tap('.sim-clock'); page.wait_for_timeout(300)
+        check(how + ': a tap elsewhere closes it', tip_state(page) is None)
+        page.tap('#obs-tab-weapons'); page.wait_for_timeout(300)
+        page.tap(AIMED_CARD + ' .wg-head >> nth=0')
+        check(how + ': a tap on a weapon group turns its highlight on', linked(page) and page.locator('.wg.aimed').count() == 1)
+        shot(page, 'sheet-%d-highlight' % width)
+        page.keyboard.press('Escape'); page.tap('#obs-tab-vitals')            # the pinned tooltip may lie over the tabs
+        check(how + ': another tab clears the line', not linked(page))
+        page.tap('.obs > summary'); page.wait_for_timeout(400)
+        check(how + ': the close button shuts the sheet', not page.evaluate("document.querySelector('.obs').open"))
+
+        check(how + ': the roster drawer starts shut', page.is_visible('.fleets > summary') and not page.is_visible('.fl-row'))
+        page.tap('.fleets > summary'); page.wait_for_timeout(300)
+        check(how + ': the drawer opens, rows at least 44 px tall', page.is_visible('.fl-row >> nth=0') and page.evaluate("[...document.querySelectorAll('.fl-row')].every(b => b.getBoundingClientRect().height >= 43.5)") and no_sideways_scroll(page))
+        shot(page, 'drawer-%d' % width)
+        other = page.eval_on_selector('select[aria-label="Inspect craft"]', 'e => [...e.options].map(o => o.value).find(v => v && v !== e.value)')
+        page.tap('.fl-row[data-craft="%s"]' % other); page.wait_for_timeout(400)
+        check(how + ': a row chooses its craft and shuts the drawer', page.input_value('select[aria-label="Inspect craft"]') == other and not page.is_visible('.fl-row'))
+        page.tap('.fleets > summary'); page.wait_for_timeout(300)        # after a tap the focus goes back to the map, a moment later
+        page.focus('.fl-row >> nth=0'); page.keyboard.press('Escape'); page.wait_for_timeout(300)
+        check(how + ': Escape shuts the drawer, focus on its button', not page.is_visible('.fl-row') and page.evaluate("document.activeElement.matches('.fleets > summary')"))
+
+        if not side:                                          # turning the screen, or a window resized across the limit
+            page.set_viewport_size({'width': 1280, 'height': 720}); page.wait_for_timeout(600)
+            check('turned large: the views are back in the console', all(page.is_visible('.dock ' + s) for s in ['.vitals', '.weapons', '.build']) and not page.is_visible('#obs-tab-vitals'))
+            page.set_viewport_size({'width': width, 'height': height}); page.wait_for_timeout(600); page.tap('.obs > summary'); page.wait_for_timeout(300)
+            check('turned small again: the views are back in the sheet', page.is_visible('#obs-panel-vitals .vitals') and not page.is_visible('.dock'))
+        check(how + ': no errors', not page.errs, page.errs[:3])
+        page.close()
+
+    print('Hangar popup, 1280 x 720')
+    page = new_page(browser, viewport={'width': 1280, 'height': 720})
+    h = start_hangar(page)
+    check('hangar: the test battle is set up', not h['refused'], h['refused'])
+    card = '.dock .wg:has(.wg-name:has-text("Hangar"))'
+    dialog = '#sts-tip[role=dialog]'
+    chosen = lambda: page.input_value('select[aria-label="Inspect craft"]')
+    page.hover(card + ' .wg-head'); page.wait_for_timeout(500); t = tip_state(page)
+    check('hangar popup: hover opens it as a dialog, inside the window, not frozen', t and t['inside'] and not t['pinned'] and page.is_visible(dialog), t)
+    page.hover(dialog + ' .cargo-head >> nth=0'); page.wait_for_timeout(500)
+    check('hangar popup: it stays under the pointer', tip_state(page) is not None)
+    page.mouse.move(2, 2); page.wait_for_timeout(500)
+    check('hangar popup: not frozen, it closes when the pointer leaves', tip_state(page) is None)
+    page.click(card + ' .wg-head'); page.mouse.move(2, 2); page.wait_for_timeout(500); t = tip_state(page)
+    check('hangar popup: a click freezes it, and it shows a Close button', t and t['pinned'] and page.is_visible('.tip-close'), t)
+    shot(page, 'hangar-popup')
+    rows = page.eval_on_selector_all(dialog + ' .cargo-craft', 'r => r.map(b => [b.dataset.craft, Math.round(b.getBoundingClientRect().left)])')
+    at = dict(rows)
+    check('cargo: every craft aboard is listed, what a carried carrier holds indented under it', sorted(at) == sorted([h['inner'], h['small'], h['deep']]) and at[h['deep']] > at[h['inner']], rows)
+    row = lambda i: dialog + ' .cargo-craft[data-craft="%s"]' % i
+    info_height = lambda: page.eval_on_selector(dialog + ' .cargo-info', 'e => e.getBoundingClientRect().height')
+    before = info_height()
+    page.hover(row(h['inner'])); page.wait_for_timeout(200)
+    check('cargo: pointing at a craft shows its details, the box keeps its height', h['inner'] in page.inner_text(dialog + ' .cargo-detail.shown') and abs(info_height() - before) < 1, (before, info_height()))
+    listed = lambda: page.eval_on_selector_all(dialog + ' .order-list li .order-text > span:first-child', 'e => e.map(x => x.textContent.split(" ")[1])')
+    check('order list: the listed craft in order, with why they wait', listed() == [h['far1'], h['far2']] and page.locator(dialog + ' .order-status:has-text("out of range")').count() == 2, listed())
+    button = lambda i, what: dialog + ' .order-btn[data-key="order:%s:%s"]' % (i, what)
+    page.click(button(h['far1'], 'down')); page.wait_for_timeout(500)
+    check('order list: Move later reorders the hangar\'s list and the popup', order_of(page, h['carrier']) == [h['far2'], h['far1']] and listed() == [h['far2'], h['far1']], (order_of(page, h['carrier']), listed()))
+    page.focus(button(h['far1'], 'up')); page.keyboard.press('Enter'); page.wait_for_timeout(500)
+    held = page.evaluate('document.activeElement.dataset.key')
+    check('order list: by key too, and focus stays with the moved row', order_of(page, h['carrier']) == [h['far1'], h['far2']] and held == 'order:%s:up' % h['far1'], (order_of(page, h['carrier']), held))
+    page.click('.sim-controls button:has-text("Resume")'); page.wait_for_timeout(100)
+    check('hangar popup: a press outside closes it', tip_state(page) is None)
+    page.click(card + ' .wg-head'); page.focus(button(h['far1'], 'up')); page.wait_for_timeout(1500)
+    held = page.evaluate('document.activeElement.dataset.key')
+    check('hangar popup: live updates keep the focus', held == 'order:%s:up' % h['far1'], held)
+    page.click('.sim-controls button:has-text("Pause")')
+    page.click(card + ' .wg-head'); page.wait_for_timeout(300)
+    page.click('.tip-close'); page.wait_for_timeout(300)
+    check('hangar popup: Close shuts it', tip_state(page) is None)
+    page.evaluate('document.activeElement.blur()'); page.focus(card); page.wait_for_timeout(300)
+    page.keyboard.press('Enter'); page.wait_for_timeout(300)
+    inside = lambda: page.evaluate("!!document.activeElement.closest('#sts-tip')")
+    check('hangar popup: Enter freezes it and moves focus in', tip_state(page)['pinned'] and inside())
+    page.keyboard.press('Escape'); page.wait_for_timeout(300)
+    on_card = page.evaluate("document.activeElement.matches('.wg')")
+    check('hangar popup: Escape closes it, focus back on the card, the craft stays chosen', tip_state(page) is None and on_card and chosen() == h['carrier'])
+    page.evaluate('document.activeElement.blur()'); tab_to(page, card); page.keyboard.press('Tab'); page.wait_for_timeout(300)
+    check('hangar popup: Tab passes it by while it is not frozen', not inside())
+    tiles = '.dock .build .part:has-text("HGR")'
+    check('hangar: two tiles in the build grid', page.locator(tiles).count() == 2, page.locator(tiles).count())
+    for i in range(page.locator(tiles).count()):
+        page.mouse.move(2, 2); page.keyboard.press('Escape'); page.click(tiles + ' >> nth=%d' % i); page.wait_for_timeout(300); t = tip_state(page)
+        check('hangar tile %d: a click freezes the same popup, inside the window' % (i + 1), t and t['pinned'] and t['inside'] and page.locator(dialog + ' .cargo-craft').count() == 3, t)
+    page.click(button(h['far1'], 'remove')); page.wait_for_timeout(500)
+    check('order list: Remove takes a craft off', order_of(page, h['carrier']) == [h['far2']], order_of(page, h['carrier']))
+    page.click(button(h['far2'], 'remove')); page.wait_for_timeout(500)
+    check('order list: removing the last one ends the order and hides the list', order_of(page, h['carrier']) == [] and not page.is_visible(dialog + ' .order'))
+    page.click(row(h['inner'])); page.wait_for_timeout(600)
+    check('cargo: a click opens the console of the craft aboard, with the path back', chosen() == h['inner'] and page.is_visible('.aboard-bar button[aria-label="Back to %s"]' % h['carrier']) and tip_state(page) is None, chosen())
+    check('hangar popup: no errors', not page.errs, page.errs[:3])
+    page.close()
+
+    print('Hangar popup, touch, 390 x 844')
+    page = new_page(browser, viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    h = start_hangar(page)
+    page.tap('#obs-tab-weapons'); page.wait_for_timeout(300)
+    page.tap('.wg:has(.wg-name:has-text("Hangar")) .wg-head'); page.wait_for_timeout(600); t = tip_state(page)
+    check('hangar popup, touch: a tap freezes it, inside the window', t and t['pinned'] and t['inside'], t)
+    shot(page, 'hangar-popup-phone')
+    page.tap(row(h['inner'])); page.wait_for_timeout(500)
+    check('cargo, touch: the first tap shows details only', chosen() == h['carrier'] and h['inner'] in page.inner_text(dialog + ' .cargo-detail.shown'), chosen())
+    page.tap(row(h['inner'])); page.wait_for_timeout(600)
+    check('cargo, touch: the second tap opens its console', chosen() == h['inner'], chosen())
+    check('hangar popup, touch: no errors', not page.errs, page.errs[:3])
+    page.close()
+
+    print('Projectiles, panel tabs and views, 1280 x 720')
+    page = new_page(browser, viewport={'width': 1280, 'height': 720})
+    page.add_init_script("addEventListener('DOMContentLoaded', () => { const s = STS.view.createProjectileStage; STS.view.createProjectileStage = (...a) => (window.__stage = s(...a)); });")
+    page.goto(BASE + '#/menu'); page.wait_for_selector('.menu-list'); page.goto(BASE + '#/constructor/projectiles'); page.wait_for_function('window.__stage && __stage.cameras().length === 4')
+    page.wait_for_timeout(1000)
+    check('the Projectile tab is shown first', page.is_visible('#proj-projectile') and page.is_visible('#proj-shot'))
+    gap = page.evaluate("[document.querySelector('.proj-panel').getBoundingClientRect().left - document.querySelector('.proj-stage').getBoundingClientRect().right, innerWidth - document.querySelector('.proj-panel').getBoundingClientRect().right, document.documentElement.scrollHeight - innerHeight]")
+    check('no gap between the views and the panel, or beside it, and the page does not scroll', all(abs(g) < 1 for g in gap), gap)
+    offered = page.eval_on_selector_all('#proj-view-0 option', 'o => o.map(x => x.value)')
+    check('each view offers every distance, the shoulder view and free', offered == ['100', '250', '500', '800', '1500', '2000', '2500', 'shoulder', 'free'], offered)
+    for i, v in enumerate(['100', '1500', '2500', 'free']): page.select_option('#proj-view-%d' % i, v)
+    page.wait_for_timeout(1500)
+    check('the views show what was chosen', [x['view'] for x in page.evaluate('__stage.views()')] == ['100', '1500', '2500', 'free'])
+    at = lambda: page.evaluate('__stage.cameras()[3].position')
+    home = at(); page.focus('.proj-view:nth-child(4)'); page.keyboard.down('KeyW'); page.wait_for_timeout(1500); page.keyboard.up('KeyW'); flown = at()
+    check('free: W flies the camera', flown != home, (home, flown))
+    box = page.locator('.proj-view').nth(3).bounding_box(); page.mouse.move(box['x'] + 60, box['y'] + 300); page.mouse.wheel(0, -300); page.wait_for_timeout(500)
+    check('free: the wheel moves it', at() != flown)
+    page.click('.proj-view:nth-child(4) .proj-reset'); page.wait_for_timeout(300)
+    check('free: Reset goes back', all(abs(a - b) < 1e-6 for a, b in zip(at(), home)), (home, at()))
+    page.click('[data-phase=launch] > summary')
+    sections = page.eval_on_selector_all('.proj-section[data-phase]', 'e => e.map(x => x.dataset.phase)')
+    check('all five phases are in one list, then asteroid impact', sections == ['pre', 'launch', 'travel', 'contact', 'exit', 'asteroid'], sections)
+    page.click('[data-phase=launch] .proj-effect:nth-child(3) .proj-name')
+    page.wait_for_selector('[data-phase=launch] .proj-effect[open] .proj-row')
+    lefts = page.eval_on_selector_all('[data-phase=launch] .proj-effect[open] .proj-row', 'r => [...new Set(r.map(x => Math.round(x.getBoundingClientRect().left)))]')
+    check('the settings of an effect are one below another', len(lefts) == 1, lefts)
+    page.click('#proj-tabbtn-effect'); check('the Effect tab is a placeholder', page.locator('.proj-later').count() == 2)
+    check('Fire and Export JSON are there on every tab', all((page.click('#proj-tabbtn-' + t), page.is_visible('#proj-shot') and page.is_visible('button:has-text("Export JSON")'))[1] for t in ('projectile', 'effect', 'fire')))
+    check('the shot is fired with Custom stats by default', page.input_value('#proj-weapon') == 'custom')
+    page.wait_for_timeout(3000); shots = lambda: page.evaluate('__stage.stats()[0].played.shots')
+    before = shots(); page.fill('#proj-w-speedBase', '300'); page.press('#proj-w-speedBase', 'Tab'); page.select_option('#proj-outcome', 'entry'); page.wait_for_timeout(1500)
+    check('changing a setting fires nothing', shots() == before)
+    page.click('#proj-shot'); page.wait_for_function('n => __stage.stats()[0].played.shots > n', arg=before)
+    page.reload(); page.wait_for_selector('#proj-view-0')
+    check('no projectile data is written to the browser', page.evaluate("!localStorage.getItem('sts.projectiles') && !localStorage.getItem('sts.previewWeapons')"))
+    check('panel: no errors', not page.errs, page.errs[:3])
+    shot(page, 'projectile-panel')
+    page.close()
+
+    print('Projectiles, heavy effects, touch, 390 x 844')
+    page = new_page(browser, viewport={'width': 390, 'height': 844}, device_scale_factor=3, is_mobile=True, has_touch=True)
+    page.set_default_timeout(180000)                       # the worst case takes about a second a frame in software
+    page.add_init_script("""addEventListener('DOMContentLoaded', () => { const s = STS.view.createProjectileStage; STS.view.createProjectileStage = (...a) => (window.__stage = s(...a));
+      const b = STS.view.createBattlefield; STS.view.createBattlefield = (...a) => (window.__bf = b(...a)); });""")
+    page.goto(BASE + '#/menu'); page.wait_for_selector('.menu-list')
+    # every phase full, every effect type allowed there, every number at its limit (start delays at 0)
+    pid = page.evaluate("""() => { const P = STS.projectiles, F = STS.projectileFormat, p = P.get(P.add('Heavy', 'medium_cannon').id);
+      for (const ph of F.PHASES) { const types = F.typesFor(ph.key);
+        p.phases[ph.key] = Array.from({ length: F.MAX_EFFECTS }, (_, i) => { const t = types[i % types.length], s = {};
+          for (const row of F.TYPES[t].rows) if (row.max !== undefined) s[row.key] = row.key === 'delay' ? 0 : row.max;
+          return F.effect(t, ph.key, s); }); }
+      return P.save(p).ok && p.id; }""")
+    check('heavy: a projectile at the format limits is accepted and saved', bool(pid))
+    page.goto(BASE + '#/constructor'); page.tap('text=Projectiles'); page.wait_for_selector('#proj-projectile')
+    check('projectiles, phone: no sideways scroll', no_sideways_scroll(page))
+    with page.expect_download() as down: page.tap('button:has-text("Export JSON")')
+    exported = down.value.path(); before = page.evaluate("JSON.stringify(STS.projectiles.exportAll().doc)")
+    page.evaluate("id => STS.projectiles.remove(id)", pid)
+    page.set_input_files('.proj-panel input[type=file]', exported); page.wait_for_function("STS.projectiles.exportAll().count > 0")
+    check('projectiles: Export JSON, then Import, restores every value', page.evaluate("JSON.stringify(STS.projectiles.exportAll().doc)") == before)
+    page.select_option('#proj-projectile', pid); page.tap('#proj-tabbtn-fire'); page.fill('#proj-w-chargeTime', '2'); page.press('#proj-w-chargeTime', 'Tab'); page.select_option('#proj-outcome', 'through')
+    page.tap('#proj-shot'); page.wait_for_function('__stage.time() > 0 && __stage.stats()[0].particles > 0')
+    page.wait_for_function('t => __stage.time() > t', arg=page.evaluate('__stage.time()') + 4)        # past the charge, the flight at 250 u and the hit
+    counts = page.evaluate('__stage.stats().map(s => s.particles)')
+    check('heavy, preview: all four views draw and stay inside the particle pools', all(0 < n <= 4500 + 3000 for n in counts), counts)
+    shot(page, 'heavy-preview')
+    check('heavy, preview: no page errors', not page.errs and page.locator('#sts-guard').count() == 0, page.errs[:3])
+    # in battle: every weapon draws with it and charges
+    page.goto(BASE + '#/menu')
+    page.evaluate("""id => { const f = STS.balance.exportFile(STS.data, 'heavy'); for (const w of Object.values(f.sections.combat.weapons)) { w.look = id; w.chargeTime = 2; w.chargeRate = 0; } STS.balance.store(f); window.__heavy = STS.projectiles.exportAll().doc; }""", pid)
+    heavy = page.evaluate('JSON.stringify(window.__heavy)')
+    page.reload(); page.wait_for_selector('.menu-list'); page.evaluate('t => STS.projectiles.applyImport(STS.projectiles.readImport(t))', heavy); start_demo(page)
+    page.tap('button[aria-label="Time scale 5 times"]')
+    page.wait_for_function('(__bf.fx.stats().played.shots || 0) >= 8')
+    ms = page.evaluate("""new Promise(done => { const g = []; let last = performance.now(); const end = last + 15000;
+      const f = t => { g.push(t - last); last = t; if (t < end) requestAnimationFrame(f); else done(Math.round(g.sort((a, b) => a - b)[g.length >> 1])); }; requestAnimationFrame(f); })""")
+    q, n = page.evaluate('[__bf.quality(), __bf.fx.stats().particles]')
+    print('    heavy battle: median frame %d ms, quality %s, %d particles' % (ms, q['name'], n))
+    check('heavy, battle: the particle count stays inside the pools', n <= 9000 + 6000, n)
+    check('heavy, battle: if frames are slow, the quality has been lowered', ms <= 250 or q['level'] > 0, (ms, q))
+    check('heavy, battle: no page errors', not page.errs and page.locator('#sts-guard').count() == 0, page.errs[:3])
+    shot(page, 'heavy-battle')
+    page.close()
+
+    print('Ship circles, labels and trail colours')
+    page = new_page(browser, viewport={'width': 1280, 'height': 720})
+    page.goto(BASE + '#/settings'); page.fill('#set-ringOpacity', '0.3')
+    start_close(page)
+    look = """() => { let rings = [], labels = 0; window.__bf.three.scene.traverse(o => {
+        if (o.userData.ringOf) rings.push({ visible: o.visible, y: o.getWorldPosition(new THREE.Vector3()).y, flat: Math.abs(o.rotation.x + Math.PI / 2) < 1e-6, opacity: o.material.opacity, id: o.userData.ringOf });
+        if (o.isSprite && o.userData.h === 48 && o.visible) labels++; });
+      return { rings, labels, trails: rings.map(r => [r.id, window.__bf.getShip(r.id).trailColor]) }; }"""
+    s = page.evaluate(look)
+    check('every ship has a flat circle at the chosen opacity', s['rings'] and all(r['flat'] and abs(r['opacity'] - 0.3) < 1e-6 for r in s['rings']), s['rings'][:2])
+    check('no ship labels without a chosen ship', s['labels'] == 0, s['labels'])
+    page.select_option('select[aria-label="Inspect craft"]', s['rings'][0]['id']); page.wait_for_timeout(500)
+    check('only the chosen ship has its label', page.evaluate(look)['labels'] == 1)
+    allowed = page.evaluate("STS.data.teamColors.slice(0, 2).flatMap(c => Object.values(STS.view.fxMath.teamPalette(c)))")
+    check('every ship has a trail colour of a team palette', all(t[1] in allowed for t in s['trails']), s['trails'])
+    page.click('.sim-controls button:has-text("Restart")'); page.wait_for_timeout(500)
+    check('Restart keeps the trail colours', page.evaluate(look)['trails'] == s['trails'])
+    page.click('button[aria-label="Time scale 5 times"]'); page.wait_for_timeout(5000); shot(page, 'rings-trails')
+    page.select_option('select[aria-label="Inspect craft"]', ''); page.wait_for_timeout(500)
+    check('choosing none hides the label again', page.evaluate(look)['labels'] == 0)
+    check('circles lie 22 units under the ships', all(abs(r['y'] - (page.evaluate('STS.data.view.hover') - 22)) < 1e-6 for r in s['rings']), [r['y'] for r in s['rings']])
+    # a new battle, held at once: a destroyed craft has neither circle nor danger zones
+    page.click('.sim-controls button:has-text("Restart")'); page.click('.sim-controls button:has-text("Pause")'); page.wait_for_timeout(500)
+    def fx(box, on):
+        page.click('.ui-fx .btn'); page.set_checked(box, on); page.click('.ui-fx-panel .btn'); page.wait_for_timeout(500)
+    fx('#obs-rings', False)
+    check('UI effects: ship circles can be switched off', not any(r['visible'] for r in page.evaluate(look)['rings']))
+    fx('#obs-rings', True)
+    check('UI effects: and on again', all(r['visible'] for r in page.evaluate(look)['rings']))
+    zones = """(() => { const o = []; window.__bf.three.scene.traverse(m => { if (m.userData.zoneOf) o.push({ id: m.userData.zoneOf, zone: m.userData.zone,
+      visible: m.visible, r: m.scale.x, line: !!m.isLineLoop, opacity: m.material.opacity }); }); return o; })()"""
+    check('UI effects: danger zones are off by default', not page.evaluate(zones))
+    fx('#obs-danger', True)
+    z = page.evaluate(zones)
+    hulls = page.evaluate('Object.values(STS.data.hulls).map(h => h.dangerZone)')
+    check('UI effects: danger zones are a disc and a ring at both radii of every craft', len(z) == 4 * len(s['rings']) and all(x['visible'] for x in z)
+          and all(x['r'] in [h[x['zone']] for h in hulls] for x in z), z[:4])
+    shot(page, 'danger-zones')
+    fx('#obs-danger', False)
+    check('UI effects: danger zones can be switched off', not any(x['visible'] for x in page.evaluate(zones)))
+    # the texts the overlay writes, recorded from its canvas
+    page.evaluate("""(() => { window.__texts = []; const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (t, ...r) { if (this.canvas.classList.contains('bf-overlay')) window.__texts.push([performance.now(), String(t)]); return fill.call(this, t, ...r); }; })()""")
+    said = lambda word: page.evaluate("async w => { window.__texts = []; await new Promise(r => setTimeout(r, 1300)); return window.__texts.filter(x => x[1].includes(w)).map(x => x[1]); }", word)
+    page.evaluate("""(() => { const step = STS.sim.step; STS.sim.step = w => { window.__world = w; return step(w); }; })()""")
+    page.click('.sim-controls button:has-text("Resume")') if page.is_visible('.sim-controls button:has-text("Resume")') else None
+    page.wait_for_function('window.__world')
+    first = s['rings'][0]['id']
+    page.evaluate("id => { const c = window.__world.byId.get(id); c.energy = c.energyMax * 0.2; }", first)
+    page.click('.sim-controls button:has-text("Pause")'); page.wait_for_timeout(1200)
+    low = said('Energy ')
+    check('status text: low energy shows for a craft that is not chosen', low and all(t.endswith('%') for t in low), low[:3])
+    fx('#obs-status', False)
+    check('UI effects: status text can be switched off', not said('Energy '))
+    fx('#obs-status', True)
+    page.evaluate("id => window.__bf.fx.event({ type: 'ConditionChanged', craftId: id, from: 'bloom', to: 'destroyed', cause: 'consumed', time: 0 })", first)
+    page.click('.sim-controls button:has-text("Resume")'); page.wait_for_timeout(1200)
+    gone = [r for r in page.evaluate(look)['rings'] if r['id'] == first]
+    check('a consumed craft loses its circle', gone and not gone[0]['visible'] and page.evaluate('id => window.__bf.drawn(id).stripped', first), gone)
+    # an arrow's number must not change more than once a second while the craft move
+    # arrows come, go and change target at any time (a new one is numbered at once); what counts is how often most of the numbers change
+    changes = page.evaluate("""async () => { const clear = CanvasRenderingContext2D.prototype.clearRect, frames = [];
+      CanvasRenderingContext2D.prototype.clearRect = function (...r) { if (this.canvas.classList.contains('bf-overlay')) frames.push(window.__texts.splice(0).map(x => x[1]).filter(t => /^\\d+ u$/.test(t))); return clear.apply(this, r); };
+      const t0 = performance.now(); await new Promise(r => setTimeout(r, 4000)); CanvasRenderingContext2D.prototype.clearRect = clear;
+      let renewals = 0;
+      for (let i = 2; i < frames.length; i++) { const left = frames[i - 1].slice(); let fresh = 0;
+        for (const v of frames[i]) { const at = left.indexOf(v); if (at < 0) fresh++; else left.splice(at, 1); }
+        if (fresh > frames[i].length / 2) renewals++; }
+      return { renewals, frames: frames.length, seconds: (performance.now() - t0) / 1000 }; }""")
+    check('arrow distances are renewed about once a second, not every tick', changes['frames'] > 8 and changes['renewals'] <= changes['seconds'] + 1, changes)
+    check('no errors', not page.errs, page.errs[:3])
+    page.close()
+
     browser.close()
 
 print('\n%d passed, %d failed' % (passes, len(fails)))

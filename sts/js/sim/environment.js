@@ -1,4 +1,4 @@
-/* Environments (spec 9.4-9.7, step 13, default #13). Pure: no DOM, no three.js, no random numbers.
+/* Environments (spec 9.4-9.7). Pure: no DOM, no three.js, no random numbers.
    Asteroid fields and gas clouds are circles in map units (data/maps.js). A craft whose centre is inside one gets a visibility multiplier (numbers in
    catalog.js rules.environment). The multipliers of all areas it is inside stack by multiplication. Nothing here moves a craft, blocks a shot or removes an area. */
 (function (root) {

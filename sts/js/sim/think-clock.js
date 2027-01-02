@@ -1,4 +1,4 @@
-/* The thinking clock (spec 7, default #14). Every craft has its own cycle length, craft.thinkCycle (default 15 s = 150 ticks). The first thinking tick is
+/* The thinking clock (docs/ai/AI.md). Every craft has its own cycle length, craft.thinkCycle (default 15 s = 150 ticks). The first thinking tick is
    1 + a random offset within one cycle (one draw per craft at world creation, in battle order), then exactly once per cycle.
    What a craft does when it thinks is supplied by the caller (onThink). Only worlds created with { autonomy: true } have the clock.
    A disabled or destroyed craft does not think (DECISIONS D29), nor does an offline one (D14, mind/run.js); its clock keeps running. A craft that thinks but cannot carry out
@@ -37,5 +37,5 @@
     }
   }
 
-  Object.assign(sim, { initBehaviour, canThink, halt, stepThinkClock });
+  Object.assign(sim, { initBehaviour, canThink, cycleTicks, halt, stepThinkClock });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -1,4 +1,4 @@
-/* Decision explanations on the combat screen (plan step S46b): the popup of a sample point or candidate on the map (hover previews, a click or
+/* Decision explanations on the combat screen: the popup of a sample point or candidate on the map (hover previews, a click or
    tap freezes it, Escape or its close button releases it), the ranked lists of the Mind block, and the "why" popover of a factor line.
    All text and numbers come from sim/mind/describe.js; this file only builds DOM. It reads the world and never changes it. */
 (function () {
@@ -156,7 +156,7 @@
       const inside = popup.contains(document.activeElement);
       frozen = null; hideWhy(); popup.hidden = true; shown = null;
       if (inside) {
-        const back = returnKey && [...(stage.parentNode || stage).querySelectorAll('[data-k]')].find(x => x.dataset.k === returnKey);
+        const back = returnKey && [...(stage.closest('.combat-body') || stage.parentNode || stage).querySelectorAll('[data-k]')].find(x => x.dataset.k === returnKey);
         (back || bf.canvas).focus({ preventScroll: true });
       }
       returnKey = null;
@@ -258,7 +258,7 @@
       if (e.target === why || !whyFor) return; if (whyFor === document.activeElement) placeWhy(); else hideWhy(); };
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onDown, true);
-    (stage.parentNode || stage).addEventListener('scroll', onScroll, true);       // the panel is beside the stage
+    (stage.closest('.combat-body') || stage.parentNode || stage).addEventListener('scroll', onScroll, true);       // the panel is beside the stage
 
     // ---------- the ranked lists of the Mind block ----------
     const open = new Set(), all = new Set();                        // expanded items and lists shown in full, kept between decisions

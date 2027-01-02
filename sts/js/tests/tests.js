@@ -5,17 +5,26 @@
   const STS = root.STS, R = () => STS.rules, DATA = () => STS.data;
   const results = [];
   let group = '';
+  let filters = [];                                  // lower case parts of group names; none = every group
+  const wanted = name => !filters.length || filters.some(f => name.toLowerCase().includes(f));
   const record = (ok, name, detail) => results.push({ group, ok, name, detail: ok ? '' : detail });
-  const t = (name, fn) => { try { const d = fn(); record(d === undefined || d === true, name, String(d)); } catch (e) { record(false, name, e.message); } };
+  // The countdown rules of groups 9 and 10c are tested with a timing of their own (15 s to consumption, 30 s to the explosion): the real one follows tunable values.
+  const pinned = fn => {
+    const data = root.STS.data;
+    root.STS.data = Object.assign({}, data, { rules: Object.assign({}, data.rules, { reactorBloom: { fuse: 30, active: 15 } }) });
+    try { return fn(); } finally { root.STS.data = data; }
+  };
+  const t = (name, fn) => { if (!wanted(group)) return; try { const d = /^(9|10c) /.test(group) ? pinned(fn) : fn(); record(d === undefined || d === true, name, String(d)); } catch (e) { record(false, name, e.message); } };
   const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol || ('expected ' + b + ', got ' + a);
   const eq = (a, b) => a === b || ('expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a));
   const g = name => { group = name; };
-  // A test that waits for craft to act again (plan step S30): listed as a note, not run. Turn todo( back into t( there.
+  // A test that waits for craft to act again: listed as a note, not run. Turn todo( back into t( there.
   const todo = name => results.push({ group, ok: true, note: true, name, detail: 'TODO ED S30' });
 
-  // In Node, load the step 3 modules too, so the documented test command keeps working unchanged.
+  // In Node, load the fleet and deployment modules too, so the documented test command keeps working unchanged.
   if (typeof require === 'function' && typeof module !== 'undefined') {
     if (!root.STS.data.maps) require('../data/maps.js');
+    if (!root.STS.presets) require('../data/presets.js');
     if (!root.STS.balance) require('../data/balance.js');
     if (!root.STS.data.decisions) require('../data/decisions.js');
     if (!root.STS.mind) require('../sim/mind/core.js');
@@ -23,12 +32,15 @@
     if (!root.STS.matchConfig) require('../sim/match.js');
     if (!root.STS.fleet) require('../sim/fleet.js');
     if (!root.STS.mapdef) require('../sim/mapdef.js');
+    if (!(root.STS.view && root.STS.view.createFlightPath)) require('../view/flightPath.js');
     if (!root.STS.shipModel) require('../view/shipModel.js');
     if (!root.STS.blueprint) require('../sim/blueprint.js');
     if (!root.STS.scenario) require('../sim/scenario.js');
     if (!root.STS.deploy) require('../sim/deploy.js');
+    if (!root.STS.demoScenario) require('../data/demo-scenario.js');
     if (!root.STS.demo) require('../sim/demo.js');
     if (!root.STS.sim || !root.STS.sim.createWorld) require('../sim/world.js');
+    if (!root.STS.sim.store) require('../sim/hangar.js');
     if (!root.STS.sim || !root.STS.sim.stepWeapons) require('../sim/weapons.js');
     if (!root.STS.sim || !root.STS.sim.environmentVisibility) require('../sim/environment.js');
     if (!root.STS.sim || !root.STS.sim.resolveArrival) require('../sim/damage.js');
@@ -44,8 +56,9 @@
     if (!root.STS.mind.registries.inputs.always) require('../sim/mind/inputs-craft.js');
     if (!root.STS.mind.pointContext) require('../sim/mind/inputs-spatial.js');
     if (!root.STS.mind.think) require('../sim/mind/think.js');
-    if (!root.STS.mind.placeTask) { require('../sim/mind/tasks.js'); require('../sim/mind/plans-move.js'); require('../sim/mind/plans-attack.js'); require('../sim/mind/plans-marker.js'); require('../sim/mind/role-frontline.js'); require('../sim/mind/role-skirmisher.js'); require('../sim/mind/role-detachment.js'); require('../sim/mind/role-supply.js'); require('../sim/mind/role-screening.js'); require('../sim/mind/run.js'); require('../sim/mind/orders.js'); }
+    if (!root.STS.mind.placeTask) { require('../sim/mind/tasks.js'); require('../sim/mind/plans-move.js'); require('../sim/mind/plans-attack.js'); require('../sim/mind/plans-marker.js'); require('../sim/mind/role-frontline.js'); require('../sim/mind/role-skirmisher.js'); require('../sim/mind/role-detachment.js'); require('../sim/mind/role-supply.js'); require('../sim/mind/role-screening.js'); require('../sim/mind/role-vanguard.js'); require('../sim/mind/role-artillery.js'); require('../sim/mind/run.js'); require('../sim/mind/orders.js'); }
     if (!root.STS.mind.describeTrace) require('../sim/mind/describe.js');
+    if (!root.STS.sim.combatView) require('../sim/combat-view.js');
     if (!root.STS.mind.validate) { require('../sim/mind/catalogue.js'); require('../sim/mind/validate.js'); }
     if (!root.STS.mind.library) require('../sim/role-library.js');
     if (!root.STS.mind.draft) require('../sim/role-draft.js');
@@ -58,7 +71,7 @@
     if (!root.STS.settings) require('../core/settings.js');
   }
 
-  // Test fixture only (plan step S07): the retired Mole hull and the old cannons and shields. Many older tests depend on their exact numbers.
+  // Test fixture only: the retired Mole hull and the old cannons and shields. Many older tests depend on their exact numbers.
   // Re-freezes STS.data with them added; productData() puts the real data back. The product never loads this file.
   let product = null;
   function legacyData() {
@@ -68,7 +81,7 @@
     const hulls = Object.assign({}, product.hulls, {
     mole: {
       id: 'mole', name: 'Mole', slots: { exterior: 4, interior: 4 }, cost: 120, integrity: 180, visibility: 1700,
-      crossingTime: 600,
+      speed: 8.35,
       jump: { rangeFrac: 0.40, prepTime: 120 },
       model: { formula: 1, cls: 1, N: 9, seed: 7771 },           // Frigate class: diameter 11.2 (visibility 1700 / 1000 is close to 11.2 / 6)
       composition: { hull: 300, internals: [{ id: 'reactor', size: 50 }] },
@@ -76,31 +89,33 @@
     }
     });
     const weapons = Object.assign({
-    small_cannon: {
-      vRef: 225, id: 'small_cannon', type: 'weapon', zone: 'any', name: 'Small Cannon', slots: 1, cost: 30, look: 'small_cannon',
+    small_cannon: { speedBase: 500,
+      id: 'small_cannon', type: 'weapon', zone: 'any', name: 'Small Cannon', slots: 1, cost: 30, look: 'small_cannon',
       impact: 110, aimTime: 8, aimVariation: 0.25, cooldown: 3,
       preferredRange: 500, maxRange: 2000, preferredVisibility: 2000,
-      visibilityIncrease: 0.20
+      visibilityGain: 200
     },
-    medium_cannon: {
-      vRef: 275, id: 'medium_cannon', type: 'weapon', zone: 'any', name: 'Medium Cannon', slots: 2, cost: 60, look: 'medium_cannon',
+    medium_cannon: { speedBase: 500,
+      id: 'medium_cannon', type: 'weapon', zone: 'any', name: 'Medium Cannon', slots: 2, cost: 60, look: 'medium_cannon',
       impact: 240, aimTime: 12, aimVariation: 0.25, cooldown: 6,
       preferredRange: 750, maxRange: 3000, preferredVisibility: 3400,
-      visibilityIncrease: 0.40,
+      visibilityGain: 400,
       // aim_multiplier (spec 8.10.8): scales the INTERVAL of a part in the hit location roll. Not related to the aim TIME hook aimMultiplier of weapons.js.
       componentAim: { reactor: 1.75 }
     }
     }, product.weapons);
     const shields = Object.assign({
-    small_shield: { id: 'small_shield', type: 'shield', zone: 'interior', name: 'Small Shield', slots: 1, cost: 30, strength: 110, integrity: 100 },
-    medium_shield: { id: 'medium_shield', type: 'shield', zone: 'interior', name: 'Medium Shield', slots: 3, cost: 90, strength: 200, integrity: 180 }
+    small_shield: { id: 'small_shield', type: 'shield', zone: 'interior', name: 'Small Shield', slots: 1, cost: 30, integrity: 100 },
+    medium_shield: { id: 'medium_shield', type: 'shield', zone: 'interior', name: 'Medium Shield', slots: 3, cost: 90, integrity: 180 }
     }, product.shields);
     STS.data = freeze(Object.assign({}, product, { hulls, weapons, shields, equipment: Object.assign({}, weapons, shields, product.modules, product.devices) }));
   }
   function productData() { if (product) { STS.data = product; product = null; } }
 
-  function run() {
+  /** `only`: parts of group names; a group runs if its name holds one of them. */
+  function run(only = []) {
     results.length = 0;
+    filters = only.map(f => f.toLowerCase());
     legacyData();
     const H = DATA().hulls, W = DATA().weapons, S = DATA().shields, r = R();
     const sc = W.small_cannon, mc = W.medium_cannon;
@@ -130,72 +145,43 @@
     t('Reactor Bloom +25% multiplies the time', () => near(r.aimTime(sc, 0.5, 1.25), 10));
 
     g('8.8 Visibility');
-    t('two 20% debuffs: 1000 x 1.2 x 1.2 = 1440', () => near(r.visibility(1000, [{ amount: .2, firedAt: 0 }, { amount: .2, firedAt: 0 }], 0), 1440));
-    t('full strength for 10 s', () => near(r.debuffStrength(.4, 10), .4));
-    t('halfway through the 20 s decay (t = 20 s): half', () => near(r.debuffStrength(.4, 20), .2));
-    t('gone after 30 s', () => near(r.debuffStrength(.4, 30), 0) && near(r.debuffStrength(.4, 99), 0));
-    t('debuffs expire independently', () => near(r.visibility(1000, [{ amount: .2, firedAt: 0 }, { amount: .4, firedAt: 25 }], 30), 1000 * 1 * 1.4));
-    t('every shot adds its own stack: 10 Small Cannon shots = 1000 x 1.2^10', () => {
-      let d = []; for (let i = 0; i < 10; i++) d = r.addShotDebuff(d, sc, i * 0.5);
-      return eq(d.length, 10) === true && near(r.visibility(1000, d, 4.5), 1000 * Math.pow(1.2, 10), 1e-6);
+    const shot = (e, gain, at) => r.addExposure(e, gain, at), at = (e, now) => r.visibility(1000, e, now);
+    t('every gain adds a flat number of points, and they add up', () => { let e = null; for (let i = 0; i < 10; i++) e = shot(e, 100, i * 0.5); return near(at(e, 4.5), 2000); });
+    t('nothing fades before 90 quiet seconds', () => near(at(shot(null, 800, 0), 89.9), 1800));
+    t('half at 90 s, half again 45 s later, again 20 s later, gone 20 s after that', () => {
+      const e = shot(null, 800, 0), got = [90, 134.9, 135, 154.9, 155, 174.9, 175].map(x => at(e, x));
+      return eq(got.join(), '1400,1400,1200,1200,1100,1100,1000');
     });
-    t('a repeated shot never refreshes an older stack', () => {
-      let d = r.addShotDebuff([], sc, 0); d = r.addShotDebuff(d, sc, 25);
-      return near(r.visibility(1000, d, 25), 1000 * 1.2 * (1 + 0.2 * 0.25), 1e-6);   // first stack at 15 s old = 25% left
+    t('a new gain adds to what is left and starts the 90 s again', () => { const e = shot(shot(null, 800, 0), 100, 140);
+      return (near(at(e, 140), 1300) === true && near(at(e, 229.9), 1300) === true && near(at(e, 230), 1150) === true) || at(e, 230); });
+    t('extra multipliers (Reactor Bloom +50%) apply to base and extra together', () => near(r.visibility(1000, shot(null, 200, 0), 0, [1.5]), 1800));
+
+    t('every pre-equipped craft fits its hull and has a weapon group entry per part', () => { const bad = STS.presets.filter(p => !(DATA().hulls[p.hull] && STS.rules.equipmentFits(DATA().hulls[p.hull].slots, p.equipment) && p.weaponGroups.length === p.equipment.length && p.config.role)); return bad.length === 0 || bad.map(p => p.name).join(); });
+
+    g('8.9 Shield penetration');
+    const pen = (cap, max, impact) => r.penetrationChance(cap, max, impact);
+    t('a shot that leaves the shield at 70% or more never penetrates (C2: 600, C1 Small Cannon: 25)', () => pen(600, 600, 25) === 0 && pen(445, 600, 25) === 0 && pen(84, 120, 0) === 0);
+    t('a shot that crosses the 70% level: only the leftover counts, against 3 x that level (430 hit by 25: 15 / 1260)', () => near(pen(430, 600, 25), 100 * 15 / 1260));
+    t('below 70% the whole impact counts against 3 x the charge held (405 hit by 90)', () => near(pen(405, 600, 90), 100 * 90 / 1215));
+    t('the owner\'s examples: a full C2 shield always deflects a C1 Small Cannon; 430 gives 1.2% and drops to 405; 405 hit by 90 gives 7.4%', () => {
+      const a = r.resolveShieldHit({ max: 600, integrity: 600 }, { impact: 25, roll: 0 }), b = r.resolveShieldHit({ max: 600, integrity: 430 }, { impact: 25, roll: 99 }), c = r.resolveShieldHit(b.shield, { impact: 90, roll: 99 });
+      return (a.chance === 0 && a.result === 'deflected' && a.shield.integrity === 575 && Math.abs(b.chance - 1.19) < 0.005 && b.shield.integrity === 405 && Math.abs(c.chance - 7.41) < 0.005) || JSON.stringify([a, b, c]);
     });
-    t('stacks of different weapons compound too (Small + Medium: 1.2 x 1.4)', () => near(r.visibility(1000, r.addShotDebuff(r.addShotDebuff([], sc, 0), mc, 0), 0), 1680));
-    t('pruning removes only stacks older than 30 s', () => eq(r.pruneDebuffs([{ amount: .2, firedAt: 0 }, { amount: .2, firedAt: 10 }], 35).length, 1));
-    t('extra multipliers (Reactor Bloom +50%)', () => near(r.visibility(1000, [], 0, [1.5]), 1500));
-
-    g('8.9.6 Shield penetration at preferred range, no deflections');
-    const pen = (w, s) => r.penetrationChance(w.impact, s.strength, 0, w.preferredRange, w.preferredRange);
-    t('Small Cannon vs Small Shield: 10%', () => near(pen(sc, S.small_shield), 10));
-    t('Small Cannon vs Medium Shield: 5%', () => near(pen(sc, S.medium_shield), 5));
-    t('Medium Cannon vs Small Shield: 95%', () => near(pen(mc, S.small_shield), 95));
-    t('Medium Cannon vs Medium Shield: 30%', () => near(pen(mc, S.medium_shield), 30));
-
-    g('8.9.3 and 8.9.4 Degradation and distance');
-    t('degradation penalties 0, 30, 60, 90, then capped', () => [0, 1, 2, 3, 7].map(r.degradationPenalty).join() === '0,30,60,90,90');
-    t('Medium Cannon vs Medium Shield after 1 deflection: 60%', () => near(r.penetrationChance(240, 200, 1, 750, 750), 60));
-    t('no distance penalty from 75% of the preferred range outward', () => near(r.distancePenalty(562.5, 750), 0) && near(r.distancePenalty(900, 750), 0));
-    t('full 30-point penalty at point blank', () => near(r.distancePenalty(0, 750), 30));
-    t('halfway to 75% range: 15 points', () => near(r.distancePenalty(281.25, 750), 15));
-    t('point blank adds 30 after the 5% floor: Small vs Medium shield = 35%', () => near(r.penetrationChance(110, 200, 0, 0, 500), 35));
-    t('capped at 95%', () => near(r.penetrationChance(240, 110, 3, 0, 750), 95));
-
-    g('8.9.7 Shield integrity loss');
-    t('Small vs Small, deflected: 110 x 0.25 x 1 = 27.5', () => near(r.shieldIntegrityLoss(110, 110, false), 27.5));
-    t('Small vs Small, penetrated: 55', () => near(r.shieldIntegrityLoss(110, 110, true), 55));
-    t('Medium vs Medium, deflected: 240 x 0.25 x 1.2 = 72', () => near(r.shieldIntegrityLoss(240, 200, false), 72));
-    t('Medium vs Medium, penetrated: 144', () => near(r.shieldIntegrityLoss(240, 200, true), 144));
-
-    g('8.9.8 Depletion and resolution');
-    t('a deflection that takes the last integrity still deflects, then the shield is depleted', () => {
-      let sh = { ...r.newShieldState(S.small_shield), integrity: 10 };
-      const a = r.resolveShieldHit(sh, { impact: 110, dist: 500, prefRange: 500, roll: 99 });
-      if (a.result !== 'deflected' || a.shield.integrity !== 0) return 'first shot: ' + a.result + ' ' + a.shield.integrity;
-      const b = r.resolveShieldHit(a.shield, { impact: 110, dist: 500, prefRange: 500, roll: 99 });
-      return eq(b.result, 'bypass');
-    });
-    t('a deflection counts towards degradation; a penetration does not', () => {
-      const s0 = r.newShieldState(S.medium_shield);
-      const d = r.resolveShieldHit(s0, { impact: 240, dist: 750, prefRange: 750, roll: 99 });   // chance 30, roll 99: deflected
-      const p = r.resolveShieldHit(s0, { impact: 240, dist: 750, prefRange: 750, roll: 0 });    // roll 0: penetrated
-      return d.result === 'deflected' && d.shield.deflections === 1 && p.result === 'penetrated' && p.shield.deflections === 0 || 'wrong counters';
-    });
-    t('resolveShieldHit does not change its input', () => {
-      const s0 = r.newShieldState(S.small_shield); r.resolveShieldHit(s0, { impact: 110, dist: 500, prefRange: 500, roll: 0 });
-      return s0.integrity === 100 && s0.deflections === 0 || 'input changed';
+    t('under 1% counts as 0, and the chance never exceeds 100%', () => pen(430, 600, 20) === 0 && pen(10, 600, 90) === 100);
+    t('the shield loses the impact, deflected or penetrated, and never goes below 0; a depleted shield is bypassed', () => {
+      const sh = { max: 600, integrity: 430 }, d = r.resolveShieldHit(sh, { impact: 25, roll: 99 }), p = r.resolveShieldHit(sh, { impact: 25, roll: 0 });
+      const z = r.resolveShieldHit({ max: 600, integrity: 10 }, { impact: 90, roll: 99 }), b = r.resolveShieldHit(z.shield, { impact: 90, roll: 99 });
+      return (d.result === 'deflected' && p.result === 'penetrated' && d.shield.integrity === 405 && p.shield.integrity === 405 && sh.integrity === 430 && z.shield.integrity === 0 && b.result === 'bypass') || JSON.stringify([d, p, z, b]);
     });
 
     g('8.9.9 Shield regeneration');
-    const dmg = { ...r.newShieldState(S.small_shield), integrity: 50, deflections: 2 };
+    const dmg = { ...r.newShieldState(S.small_shield), integrity: 50 };
     t('nothing before 30 s without hits', () => near(r.stepShieldRegen(dmg, 10, 1).integrity, 50));
     t('1 per second after 30 s', () => near(r.stepShieldRegen(dmg, 30, 1).integrity, 51));
     t('a step crossing the 30 s mark regenerates only its later part', () => near(r.stepShieldRegen(dmg, 29.5, 1).integrity, 50.5));
-    t('never above maximum; the deflection counter is unchanged', () => {
+    t('never above maximum', () => {
       const x = r.stepShieldRegen(dmg, 100, 500);
-      return x.integrity === 100 && x.deflections === 2 || 'got ' + JSON.stringify(x);
+      return x.integrity === 100 || 'got ' + JSON.stringify(x);
     });
     t('a depleted shield regenerates too', () => near(r.stepShieldRegen({ ...dmg, integrity: 0 }, 40, 5).integrity, 5));
 
@@ -232,11 +218,13 @@
 
     g('9.2 Movement');
     const Dg = 5000;
-    t('Firefly crosses the diagonal in 300 s, Mole in 600 s', () => near(r.directSpeed(H.firefly, Dg) * 300, Dg) && near(r.directSpeed(H.mole, Dg) * 600, Dg));
+    t('a shot hits by the weapon\u2019s speed alone, at any distance', () => near(r.shotSpeed({ speedBase: 200 }), 200));
+    t('the seen speed is bent towards the flight limits, never past the projectile minimum or maximum', () => { const q = { speed: 200, speedMin: 150, speedMax: 350 }; return eq([60, 100, 400, 875, 2000].map(d => Math.round(STS.view.fxMath.visualSpeed(q, d))).join(), '150,167,200,250,350'); });
+    t('a hull moves at its own speed', () => [H.firefly, H.mole].every(q => r.directSpeed(q) === q.speed));
     t('Mole direct speed is half the Firefly', () => near(r.directSpeed(H.mole, Dg), r.directSpeed(H.firefly, Dg) / 2));
     t('jump speed is 0.5 D per second', () => near(r.jumpSpeed(Dg), 2500));
     t('jump ranges: Firefly 0.20 D, Mole 0.40 D', () => near(r.jumpRange(H.firefly, Dg), 1000) && near(r.jumpRange(H.mole, Dg), 2000));
-    t('crossover: Firefly 0.152 D, Mole 0.201 D', () => near(r.jumpCrossoverFrac(H.firefly), 0.1510, 0.001) && near(r.jumpCrossoverFrac(H.mole), 0.2007, 0.001));
+    t('at the crossover distance jumping and direct movement take the same time', () => [H.firefly, H.mole].every(q => near(r.directTime(q, r.jumpCrossover(q)), r.jumpTime(q, r.jumpCrossover(q))) === true));
     t('Firefly: 0.10 D is direct, 0.16 D is jump, 0.25 D is out of jump range', () => {
       const m = d => r.chooseMovement(H.firefly, d * Dg, Dg).mode;
       return m(0.10) === 'direct' && m(0.16) === 'jump' && m(0.25) === 'direct' || [m(.1), m(.16), m(.25)].join();
@@ -261,7 +249,7 @@
     g('Data sanity (section 12)');
     t('hull and equipment numbers match the balancing summary', () =>
       H.firefly.integrity === 100 && H.mole.integrity === 180 && H.firefly.visibility === 1000 && H.mole.visibility === 1700 &&
-      sc.impact === 110 && mc.impact === 240 && sc.cooldown === 3 && mc.cooldown === 6 && S.small_shield.strength === 110 && S.medium_shield.strength === 200 &&
+      sc.impact === 110 && mc.impact === 240 && sc.cooldown === 3 && mc.cooldown === 6 && S.medium_shield.integrity === 180 &&
       DATA().decisions.craftValues.thinkCycle.def === 15 || 'a value differs from section 12');
     t('catalog is frozen', () => Object.isFrozen(DATA().hulls.firefly) || 'not frozen');
 
@@ -378,11 +366,15 @@
     g('5 Ship models (reference generator) and view data');
     const HID = () => Object.keys(DATA().hulls), VW = () => DATA().view;
     const dia = s => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9; for (const b of s.boxes) { x0 = Math.min(x0, b.c.x - b.h.x); x1 = Math.max(x1, b.c.x + b.h.x); y0 = Math.min(y0, b.c.y - b.h.y); y1 = Math.max(y1, b.c.y + b.h.y); z0 = Math.min(z0, b.c.z - b.h.z); z1 = Math.max(z1, b.c.z + b.h.z); } return Math.hypot(x1 - x0, y1 - y0, z1 - z0); };
-    t('every hull has model data the renderer needs', () => HID().every(id => { const m = DATA().hulls[id].model; return [1, 2].includes(m.formula) && m.cls >= 0 && m.cls < 5 && m.N >= 2 && Number.isFinite(m.seed); }) || 'missing');
+    t('every hull has model data the renderer needs', () => HID().every(id => { const m = DATA().hulls[id].model; return [1, 2].includes(m.formula) && m.cls >= 0 && m.cls < 5 && (DATA().hulls[id].cuboids ?? m.N) >= 2 && Number.isFinite(m.seed); }) || 'missing');
+    t('status texts: damaged and disabled, energy only below 35%', () => { const f = STS.view.fxMath.statusTexts; return f('damaged', 100, 100).condition === 'Damaged' && f('disabled', 0, 0).condition === 'Disabled' && f('intact', 35, 100).condition === '' && f('intact', 35, 100).energy === '' && f('intact', 34.9, 100).energy.includes('34') && f('intact', 0, 0).energy === ''; });
+    t('the reference team colour gives back its own three shades', () => { const r = DATA().teamShades; return JSON.stringify(STS.view.fxMath.teamPalette(r.main)) === JSON.stringify(r); });
+    t('every team colour has four valid colours', () => DATA().teamColors.every(c => Object.values(STS.view.fxMath.teamPalette(c)).filter(x => /^#[0-9a-f]{6}$/.test(x)).length === 4));
+    t('trail colour: supply craft take the secondary, others main or an offset by the roll', () => { const f = STS.view.fxMath.trailShade; return f('supplyGenerator', 0) === 'secondary' && f('supplyDelivery', 0.9) === 'secondary' && f('scout', 0.49) === 'main' && f('frontline', 0.5) === 'offset1' && f('frontline', 0.75) === 'offset2'; });
     t('there is a team colour for each of the four possible players', () => DATA().teamColors.length >= 4 && new Set(DATA().teamColors).size === DATA().teamColors.length);
-    t('a hull always generates the same model', () => HID().every(id => { SM.shipSpec(id); const m = DATA().hulls[id].model; return JSON.stringify(SM.makeSpec(m.formula, m.cls, m.N, m.seed)) === JSON.stringify(SM.makeSpec(m.formula, m.cls, m.N, m.seed)); }));
+    t('a hull always generates the same model', () => HID().every(id => { SM.shipSpec(id); const m = DATA().hulls[id].model; return JSON.stringify(SM.makeSpec(m.formula, m.cls, DATA().hulls[id].cuboids ?? m.N, m.seed)) === JSON.stringify(SM.makeSpec(m.formula, m.cls, DATA().hulls[id].cuboids ?? m.N, m.seed)); }));
     t('the model has boxes, a thruster and a positive radius', () => HID().every(id => { const s = SM.shipSpec(id); return s.boxes.length >= 3 && s.thr && s.radius > 0 && s.diameter > 0; }));
-    t('the model diagonal equals the class diameter of the reference', () => HID().every(id => { const s = SM.shipSpec(id); return Math.abs(dia(s) - VW().classes.od[s.cls]) < 0.02 * VW().classes.od[s.cls]; }) || 'bad');
+    t('the model diagonal equals the class diameter of the reference times the hull size', () => HID().every(id => { const s = SM.shipSpec(id); const od = VW().classes.od[s.cls] * (DATA().hulls[id].modelScale ?? 1); return Math.abs(dia(s) - od) < 0.02 * od; }) || 'bad');
     t('no two boxes overlap (they may touch)', () => HID().every(id => { const b = SM.shipSpec(id).boxes; for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (['x', 'y', 'z'].every(o => Math.abs(b[i].c[o] - b[j].c[o]) < b[i].h[o] + b[j].h[o] - 0.01)) return false; return true; }));
     t('the radius reaches the farthest corner of the boxes', () => HID().every(id => { const s = SM.shipSpec(id); let r = 0; for (const b of s.boxes) for (const sx of [-1, 1]) for (const sz of [-1, 1]) r = Math.max(r, Math.hypot(b.c.x + sx * b.h.x, b.c.z + sz * b.h.z)); return s.radius >= r - 1e-6 && s.radius < s.diameter; }));
     t('the Mole is bigger than the Firefly', () => SM.shipSpec('mole').diameter > SM.shipSpec('firefly').diameter && SM.shipSpec('mole').radius > SM.shipSpec('firefly').radius);
@@ -501,7 +493,7 @@
       return (c && c.owner === 'p2' && c.team === 1 && c.authority === undefined && c.hull === 'mole' && c.x === d.placements.p2[2].x && c.y === d.placements.p2[2].y && c.heading === d.placements.p2[2].heading && b.crafts[0].id === 'p1-c1') || JSON.stringify(c);
     });
     t('the battle knows the map, its size, diagonal and the players', () => { const b = DP.buildBattle(mH, OS, finish(mH, fl)); return (b.mapId === 'open_space' && b.width === 4000 && b.height === 3000 && b.diagonal === 5000 && b.players.map(p => p.id + p.team).join() === 'p10,p21' && b.players[0].budget === 1000) || JSON.stringify(b.players); });
-    t('equipment and orders come along and are copies, not shared with the fleets', () => {
+    t('equipment and role come along and are copies, not shared with the fleets', () => {
       const f = JSON.parse(JSON.stringify(fl)); f.p1[1].config.movement = 'random';
       const b = DP.buildBattle(mH, OS, finish(mH, f)), c = b.crafts.find(x => x.id === 'p1-c2');
       c.equipment.push('small_shield'); c.config.movement = 'charge';
@@ -514,7 +506,7 @@
     t('every craft in the battle sits inside its own deployment zone without overlaps', () => DATA().maps.list.every(m => { const mm = MC.validateMatchConfig({ mapId: m.id, opponent: 'human', budget: 5000 }).match; const f = { p1: Array.from({ length: 10 }, (_, i) => cr('c' + i, i % 2 ? 'mole' : 'firefly')), p2: Array.from({ length: 10 }, (_, i) => cr('c' + i, 'mole')) }; let d = DP.createDeployment(mm, f, m); let r = DP.markReady(d, m); while (!r.done) r = DP.markReady(DP.startNextPlayer(r.dep), m); const b = DP.buildBattle(mm, m, r.dep); return [0, 1].every(team => DP.validatePlacements(DP.zoneOf(m, team), b.crafts.filter(c => c.team === team)).ok); }) || 'bad');
     t('the whole flow works on frozen data (no function changes its input)', () => { const m = deepFreeze(JSON.parse(JSON.stringify(mH))), f = deepFreeze(JSON.parse(JSON.stringify(fl))); const d = finish(m, f); return !!DP.buildBattle(m, OS, d); });
 
-    // ---------- Step 7: simulation core ----------
+    // ---------- Simulation core ----------
     const SIM = STS.sim, SC = DATA().rules.sim;
     const mkBattle = () => DP.buildBattle(mH, OS, finish(mH, fl));
     const mkWorld = (seed = 1) => SIM.createWorld(mkBattle(), seed);
@@ -554,12 +546,12 @@
     t('owner, team, authority, hull, position, heading and config are copied; the craft starts idle and intact', () => {
       const b = mkBattle(), w = SIM.createWorld(b, 1), c = w.byId.get('p1-c2'), s = b.crafts.find(x => x.id === 'p1-c2');
       return (c.owner === 'p1' && c.team === 0 && c.authority === 1 && c.hull === 'mole' && c.x === s.x && c.y === s.y && c.heading === s.heading
-        && c.dest === null && c.speed === 0 && c.condition === 'intact' && c.config.role === s.config.role && c.config !== s.config && c.debuffs.length === 0) || JSON.stringify(c);
+        && c.dest === null && c.speed === 0 && c.condition === 'intact' && c.config.role === s.config.role && c.config !== s.config && c.exposure === null) || JSON.stringify(c);
     });
-    t('hull stats: integrity, visibility, direct speed D/300 and D/600, one acceleration for all', () => {
+    t('hull stats: integrity, visibility, each hull has its own speed, one acceleration for all', () => {
       const w = mkWorld(), ff = w.byId.get('p1-c1'), mo = w.byId.get('p1-c2');
-      return (ff.integrity === 100 && ff.baseVisibility === 1000 && mo.integrity === 180 && mo.baseVisibility === 1700 && near(ff.maxSpeed, 5000 / 300) === true && near(mo.maxSpeed, 5000 / 600) === true
-        && near(ff.accel, 5000 / 3000) === true && ff.accel === mo.accel) || 'bad';
+      return (ff.integrity === 100 && ff.baseVisibility === 1000 && mo.integrity === 180 && mo.baseVisibility === 1700 && near(ff.maxSpeed, 16.7) === true && near(mo.maxSpeed, 8.35) === true
+        && near(ff.accel, 1.67) === true && ff.accel === mo.accel) || 'bad';
     });
     t('a craft with a shield gets newShieldState; one without has none', () => {
       const b = { mapId: 'open_space', width: 4000, height: 3000, diagonal: 5000, players: [{ id: 'p1', team: 0 }], crafts: [
@@ -645,32 +637,32 @@
     const lone = (hull, x, y) => ({ mapId: 'open_space', width: 4000, height: 3000, diagonal: 5000, players: [{ id: 'p1', team: 0 }, { id: 'p2', team: 1 }], crafts: [
       { id: 'p1-a', craftId: 'a', owner: 'p1', team: 0, hull, equipment: [], config: {}, x, y, heading: 0 }] });
     const trip = (hull, x0, y0, x1, y1, maxTicks = 20000) => {
-      const w = SIM.createWorld(lone(hull, x0, y0), 1), c = w.crafts[0]; SIM.orderMove(w, 'p1-a', x1, y1);
+      const w = SIM.createWorld(lone(hull, x0, y0), 1), c = w.crafts[0]; c.heading = Math.atan2(y1 - y0, x1 - x0); SIM.orderMove(w, 'p1-a', x1, y1);
       let peak = 0, minX = c.x, maxX = c.x, minY = c.y, maxY = c.y, reachedAt = null; w.events.on('DestinationReached', e => { reachedAt = e.time; });
       for (let i = 0; i < maxTicks && c.dest; i++) { SIM.step(w); peak = Math.max(peak, c.speed); minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); }
       return { w, c, peak, minX, maxX, minY, maxY, time: reachedAt };
     };
     const closed = (d, vmax, a) => d >= vmax * vmax / a ? d / vmax + vmax / a : 2 * Math.sqrt(d / a);
-    t('cruise speed: Firefly D/300 = 16.67 and Mole D/600 = 8.33 units per second', () => {
+    t('cruise speed: Firefly 16.7 and Mole 8.35 units per second', () => {
       const f = trip('firefly', 0, 1500, 4000, 1500), m = trip('mole', 0, 1500, 4000, 1500);
-      return (near(f.peak, 5000 / 300, 1e-9) === true && near(m.peak, 5000 / 600, 1e-9) === true) || [f.peak, m.peak].join();
+      return (near(f.peak, 16.7, 1e-9) === true && near(m.peak, 8.35, 1e-9) === true) || [f.peak, m.peak].join();
     });
     t('acceleration profile: after 5 s a Firefly is at half speed, after 10 s at full speed; a Mole is at full speed after 5 s', () => {
       const w = SIM.createWorld(lone('firefly', 0, 1500), 1); SIM.orderMove(w, 'p1-a', 4000, 1500); const c = w.crafts[0]; const speeds = [];
       for (let i = 1; i <= 120; i++) { SIM.step(w); if (i === 50 || i === 100 || i === 120) speeds.push(c.speed); }
       const m = SIM.createWorld(lone('mole', 0, 1500), 1); SIM.orderMove(m, 'p1-a', 4000, 1500); runTicks(m, 50);
-      return (near(speeds[0], 5000 / 600, 1e-9) === true && near(speeds[1], 5000 / 300, 1e-9) === true && near(speeds[2], 5000 / 300, 1e-9) === true && near(m.crafts[0].speed, 5000 / 600, 1e-9) === true) || speeds.join();
+      return (near(speeds[0], 8.35, 1e-9) === true && near(speeds[1], 16.7, 1e-9) === true && near(speeds[2], 16.7, 1e-9) === true && near(m.crafts[0].speed, 8.35, 1e-9) === true) || speeds.join();
     });
-    t('distance covered while accelerating is v^2 / 2a (83.3 units for a Firefly)', () => {
-      const w = SIM.createWorld(lone('firefly', 0, 1500), 1); SIM.orderMove(w, 'p1-a', 4000, 1500); runTicks(w, 100); return near(w.crafts[0].x, 5000 / 300 * 10 / 2, 1e-6);
+    t('distance covered while accelerating is v^2 / 2a (about 83.5 units for a Firefly)', () => {
+      const w = SIM.createWorld(lone('firefly', 0, 1500), 1); SIM.orderMove(w, 'p1-a', 4000, 1500); runTicks(w, 100); return near(w.crafts[0].x, 16.7 * 10 / 2, 1e-6);
     });
-    t('a long trip matches the closed form d / vmax + vmax / a (diagonal: 310 s for a Firefly)', () => {
+    t('a long trip matches the closed form d / vmax + vmax / a (diagonal trip)', () => {
       const f = trip('firefly', 0, 0, 4000, 3000), m = trip('mole', 0, 0, 4000, 3000);
-      const ef = closed(5000, 5000 / 300, 5000 / 3000), em = closed(5000, 5000 / 600, 5000 / 3000);
-      return (Math.abs(f.time - ef) <= 0.2 && Math.abs(m.time - em) <= 0.2 && Math.abs(ef - 310) < 1e-9) || [f.time, ef, m.time, em].join();
+      const ef = closed(5000, 16.7, 1.67), em = closed(5000, 8.35, 1.67);
+      return (Math.abs(f.time - ef) <= 0.2 && Math.abs(m.time - em) <= 0.2 && Math.abs(ef - (5000 / 16.7 + 10)) < 1e-9) || [f.time, ef, m.time, em].join();
     });
     t('a short trip is a triangle profile: time = 2 sqrt(d / a)', () => {
-      const r = trip('firefly', 1000, 1000, 1100, 1000); return (Math.abs(r.time - closed(100, 5000 / 300, 5000 / 3000)) <= 0.2 && r.peak < 5000 / 300) || [r.time, r.peak].join();
+      const r = trip('firefly', 1000, 1000, 1100, 1000); return (Math.abs(r.time - closed(100, 16.7, 1.67)) <= 0.2 && r.peak < 16.7) || [r.time, r.peak].join();
     });
     t('it stops exactly on the destination: no overshoot, speed and velocity zero, no destination left', () => {
       const cases = [['firefly', 0, 0, 4000, 3000], ['mole', 100, 100, 137.3, 101.9], ['firefly', 2000, 1500, 2000.5, 1500], ['mole', 3999, 2999, 1, 1], ['firefly', 10, 10, 10, 2990]];
@@ -690,18 +682,45 @@
       return (near(r.c.heading, Math.PI / 2, 1e-12) === true && near(r2.c.heading, Math.atan2(-100, -100), 1e-12) === true) || [r.c.heading, r2.c.heading].join();
     });
     t('velocity points along the heading while moving', () => {
-      const w = SIM.createWorld(lone('firefly', 0, 0), 1), c = w.crafts[0]; SIM.orderMove(w, 'p1-a', 300, 400); runTicks(w, 30);
+      const w = SIM.createWorld(lone('firefly', 0, 0), 1), c = w.crafts[0]; c.heading = Math.atan2(400, 300); SIM.orderMove(w, 'p1-a', 300, 400); runTicks(w, 30);
       return (near(Math.hypot(c.vx, c.vy), c.speed, 1e-9) === true && near(c.vx / c.speed, 0.6, 1e-9) === true && near(c.vy / c.speed, 0.8, 1e-9) === true) || [c.vx, c.vy, c.speed].join();
     });
     t('craft stay inside the map, edges and corners included', () => {
       const pts = [[0, 0], [4000, 0], [4000, 3000], [0, 3000], [2000, 0], [0, 1500]];
       return pts.every(([x, y], i) => { const [px, py] = pts[(i + 2) % pts.length]; const r = trip('firefly', px, py, x, y); return r.minX >= 0 && r.maxX <= 4000 && r.minY >= 0 && r.maxY <= 3000 && r.c.x === x && r.c.y === y; }) || 'left the map';
     });
-    t('a new order while moving re-aims at once and still stops exactly (also when it reverses)', () => {
-      const w = SIM.createWorld(lone('firefly', 1000, 1500), 1), c = w.crafts[0]; SIM.orderMove(w, 'p1-a', 3000, 1500); runTicks(w, 150);   // at speed, about 800 units on
-      const x0 = c.x; SIM.orderMove(w, 'p1-a', x0 - 1, 1500);                                                                              // almost on the spot, behind it
-      let mx = c.x, mn = c.x; for (let i = 0; i < 3000 && c.dest; i++) { SIM.step(w); mx = Math.max(mx, c.x); mn = Math.min(mn, c.x); }
-      return (c.x === x0 - 1 && c.speed === 0 && mx <= x0 + 1e-9 && near(c.heading, Math.PI, 1e-12) === true) || [c.x, x0, mx, c.heading].join();
+    t('turn time: a hull names its own, otherwise the default', () => {
+      return (STS.rules.turnTime({}) === DATA().rules.movement.turnTime && STS.rules.turnTime({ turnTime: 3 }) === 3) || 'bad';
+    });
+    t('a 180 degree turn takes the turn time, at a steady rate, from a standing start', () => {
+      const w = SIM.createWorld(lone('firefly', 2000, 1500), 1), c = w.crafts[0]; c.hullDef = Object.assign({}, c.hullDef, { turnTime: 30 });
+      SIM.orderMove(w, 'p1-a', 0, 1500);                                  // straight behind
+      if (c.heading !== 0) return 'turned while standing';
+      SIM.step(w); if (!(c.speed > 0 && c.heading !== 0)) return 'no turn with the first acceleration';
+      let ticks = 1;
+      while (Math.abs(Math.cos(c.heading) + 1) > 1e-12 && ticks < 5000) { SIM.step(w); ticks++; }
+      return Math.abs(ticks * w.dt - 30) <= w.dt + 1e-9 || ticks * w.dt;
+    });
+    t('a turning craft slows to turnSpeedFrac of its speed and speeds up again on the straight', () => {
+      const w = SIM.createWorld(lone('firefly', 1000, 1500), 1), c = w.crafts[0]; SIM.orderMove(w, 'p1-a', 3900, 1500); runTicks(w, 150);
+      c.hullDef = Object.assign({}, c.hullDef, { turnTime: 30 }); SIM.orderMove(w, 'p1-a', 100, 1500);   // straight behind
+      runTicks(w, 100); const turning = c.speed; runTicks(w, 350);
+      return (near(turning, c.maxSpeed * DATA().rules.movement.turnSpeedFrac, 1e-9) === true && near(c.speed, c.maxSpeed, 1e-9) === true) || [turning, c.speed].join();
+    });
+    t('a turning craft reaches destinations beside, behind and inside its turning circle, without leaving the map', () => {
+      const cases = [[2000, 1500, 2000, 1540], [2000, 1500, 1990, 1500], [2000, 1500, 1700, 1500], [0, 0, 0, 40], [4000, 1500, 3000, 1500], [2000, 3000, 2001, 3000]];
+      return cases.every(([a, b, x, y]) => {
+        const r = trip('firefly', a, b, x, y);
+        return r.c.dest === null && r.c.x === x && r.c.y === y && r.minX >= 0 && r.maxX <= 4000 && r.minY >= 0 && r.maxY <= 3000;
+      }) || 'not reached';
+    });
+    t('a new order while moving keeps the heading and then turns towards the destination', () => {
+      const w = SIM.createWorld(lone('firefly', 1000, 1500), 1), c = w.crafts[0]; SIM.orderMove(w, 'p1-a', 3000, 1500); runTicks(w, 150);
+      SIM.orderMove(w, 'p1-a', c.x, 2500);
+      if (c.heading !== 0) return 'turned at once';
+      SIM.step(w); const first = c.heading;
+      for (let i = 0; i < 20000 && c.dest; i++) SIM.step(w);
+      return (first > 0 && first < 0.1 * Math.PI && first < Math.PI / 2 && c.dest === null && c.y === 2500) || [first, c.x, c.y].join();
     });
     t('an order to where the craft already is arrives on the next tick', () => {
       const w = SIM.createWorld(lone('firefly', 500, 500), 1); w.events.drain(); const r = SIM.orderMove(w, 'p1-a', 500, 500); SIM.step(w);
@@ -732,7 +751,7 @@
       return (c.prevX === x && c.x > x) || [c.prevX, x, c.x].join();
     });
 
-    // ---------- Step 8: weapons, visibility, projectiles ----------
+    // ---------- Weapons, visibility, projectiles ----------
     const RP = DATA().rules.projectile;
     const duel = (eqA, dist, o = {}) => {
       const cfg = Object.assign({ role: 'scout' }, o.cfg);
@@ -753,6 +772,13 @@
       return (rs.every(r => r.ok === false && r.reason) && c.weapons[0].target === null && SIM.assignTarget(duel(['small_cannon'], 400), 'p1-a', 0, 'p2-b').ok) || JSON.stringify(rs);
     });
     t('a target can be a damaged craft (it stays a valid enemy)', () => { const w = duel(['small_cannon'], 400); SIM.setCondition(w, 'p2-b', 'damaged'); return SIM.assignTarget(w, 'p1-a', 0, 'p2-b').ok; });
+    t('a laser (speedBase 0) hits in the tick it leaves, and nothing stays in flight', () => {
+      const w = duel(['c2_pulse_laser', 'c2_battery', 'c2_battery'], 500, { hullA: 'bastion' }); w.byId.get('p1-a').energy = w.byId.get('p1-a').energyMax; SIM.assignTarget(w, 'p1-a', 0, 'p2-b');
+      let events = [];
+      for (let i = 0; i < 2000 && !ofType(events, 'ShotFired').length; i++) events = go(w, 1);
+      const shot = ofType(events, 'ShotFired')[0], got = ofType(events, 'ProjectileArrived')[0];
+      return (shot && got && got.time === shot.time && shot.arrivesAt === shot.time && !w.projectiles.length) || JSON.stringify(events.map(e => e.type));
+    });
     t('a weapon with no target never aims or fires', () => { const w = duel(['small_cannon'], 400); w.events.drain(); const e = go(w, 400); return (e.length === 0 && w.byId.get('p1-a').weapons[0].state === 'idle') || JSON.stringify(e[0]); });
     t('aim time is rolled once per aim, within 6 to 10 s (Small) and 9 to 15 s (Medium), for many seeds', () => {
       let lo = { small_cannon: 99, medium_cannon: 99 }, hi = { small_cannon: 0, medium_cannon: 0 };
@@ -789,15 +815,154 @@
       return (shot && c.weapons[0].target === null && cd > 0 && !more.some(x => x.type === 'AimStarted' || x.type === 'ShotFired') && c.weapons[0].state === 'idle') || [!!shot, cd, more.length, c.weapons[0].state].join();
     });
 
+    g('8 Charge stage (D44)');
+    // The small cannon with a charge of the test's own; only the data is swapped, for the length of the test.
+    const withCharge = (over, fn) => {
+      const data = root.STS.data;
+      root.STS.data = Object.assign({}, data, { weapons: Object.assign({}, data.weapons, { small_cannon: Object.assign({}, data.weapons.small_cannon, { chargeTime: 3, chargeRate: 4, shotEnergy: 5, energyUpkeep: 0 }, over) }) });
+      try { return fn(); } finally { root.STS.data = data; }
+    };
+    const N = Math.round(3 / TICK);
+    /** A duel run up to the tick its charge starts; the shooter gains nothing and pays no upkeep, so only the weapon changes its energy. */
+    const charging = (o = {}) => {
+      const w = duel(['small_cannon'], o.dist || 300), c = w.byId.get('p1-a'), wp = c.weapons[0], b = w.byId.get('p2-b');
+      c.generation = 0; c.energyMax = 100; c.energy = o.energy === undefined ? 50 : o.energy;
+      SIM.assignTarget(w, 'p1-a', 0, 'p2-b', o.order); let ev = [];
+      for (let i = 0; i < 400 && wp.state !== 'charging'; i++) ev = go(w, 1);
+      return { w, c, wp, b, start: ofType(ev, 'ChargeStarted')[0] };
+    };
+    t('a started and a lost charge have log lines that name both craft', () => withCharge({}, () => {
+      const s = charging(); SIM.clearTarget(s.w, 'p1-a', 0);
+      const lost = ofType(s.w.events.drain(), 'ChargeCancelled')[0], lines = [s.start, lost].map(SIM.logLine);
+      return lines.every(l => !!l && l.includes('p1-a') && l.includes('p2-b') && !l.includes('undefined')) || JSON.stringify(lines);
+    }));
+    t('the charge starts when the aim is done and lasts exactly the charge time; then the shot and the cooldown', () => withCharge({}, () => {
+      const s = charging(), before = go(s.w, N - 1), last = go(s.w, 1), shot = ofType(last, 'ShotFired')[0];
+      return (!!s.start && s.start.chargeTime === 3 && !ofType(before, 'ShotFired').length && !!shot && shot.tick === s.start.tick + N && s.wp.state === 'cooldown' && !ofType(before.concat(last), 'ChargeCancelled').length) || JSON.stringify([s.start, shot, s.wp.state]);
+    }));
+    t('charge energy is used while charging, and the shot energy when the shot leaves', () => withCharge({}, () => {
+      const s = charging(), e0 = s.c.energy; go(s.w, N / 2); const half = s.c.energy; go(s.w, N / 2);
+      return (e0 === 50 && near(half, 44, 1e-6) === true && near(s.c.energy, 50 - 12 - 5, 1e-6) === true) || [e0, half, s.c.energy].join();
+    }));
+    t('the shot visibility and the hit roll wait for the shot', () => withCharge({}, () => {
+      const s = charging(); go(s.w, N - 1); const none = !s.c.exposure && !s.w.shotLog.length && !s.w.projectiles.length; go(s.w, 1);
+      return (none && s.c.exposure !== null && s.w.shotLog.length === 1) || 'bad';
+    }));
+    // [what happens during the charge, the reason reported, the state the weapon is left in]
+    const cancels = [
+      ['another target', s => { const b2 = Object.assign({}, s.b, { id: 'p2-c', y: 1700 }); s.w.crafts.push(b2); s.w.byId.set('p2-c', b2); SIM.assignTarget(s.w, 'p1-a', 0, 'p2-c'); }, 'target', 'aiming'],
+      ['the target cleared', s => SIM.clearTarget(s.w, 'p1-a', 0), 'target', 'idle'],
+      ['the target destroyed', s => SIM.setCondition(s.w, 'p2-b', 'destroyed'), 'targetLost', 'idle'],
+      ['the weapon switched off', s => SIM.switchParts(s.w, 'p1-a', [s.wp.id], 'off'), 'switchedOff', 'idle'],
+      ['the craft damaged', s => SIM.setCondition(s.w, 'p1-a', 'damaged'), 'disarmed', 'idle'],
+      ['the craft disabled', s => SIM.setCondition(s.w, 'p1-a', 'disabled'), 'disarmed', 'idle'],
+      ['the craft destroyed', s => SIM.setCondition(s.w, 'p1-a', 'destroyed'), 'disarmed', 'idle'],
+      ['a jump', s => SIM.beginJump(s.w, s.c, { x: 1000, y: 2500 }, 1000), 'jump', 'idle']
+    ];
+    for (const [name, act, reason, state] of cancels) t('a charge is cancelled by ' + name + '; no shot, the energy used stays used', () => withCharge({}, () => {
+      const s = charging(); go(s.w, 10); act(s); const ev = s.w.events.drain().concat(go(s.w, 1)), x = ofType(ev, 'ChargeCancelled');
+      const spent = s.c.energy <= 50 - 4 + 1e-6 && s.c.energy > 40;
+      return (x.length === 1 && x[0].reason === reason && x[0].targetId === 'p2-b' && !ofType(ev, 'ShotFired').length && s.wp.state === state && spent) || JSON.stringify([x, s.wp.state, s.c.energy]);
+    }));
+    t('a charge is cancelled when the craft goes offline', () => withCharge({ energyUpkeep: 1000, chargeRate: 0 }, () => {
+      const w = duel(['small_cannon'], 300), c = w.byId.get('p1-a'), wp = c.weapons[0];
+      SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); wp.state = 'charging'; wp.chargeRemaining = 3; c.generation = 0; c.energy = 1;
+      let x = []; for (let i = 0; i < 100 && !x.length; i++) x = ofType(go(w, 1), 'ChargeCancelled');
+      return (x.length === 1 && x[0].reason === 'offline' && wp.state === 'idle' && wp.target === 'p2-b') || JSON.stringify([x, wp.state]);
+    }));
+    // The hold checks run again at the end; a failure loses the charge and leaves the weapon ready.
+    const atEnd = [
+      ['the target out of range', {}, s => { s.b.x = 3900; }, 'range'],
+      ['the target beyond the order range', { order: { range: 400 } }, s => { s.b.x = 1500; }, 'orderRange'],
+      ['a hit chance below the order minimum', { order: { minChance: 50 } }, s => { s.b.x = 2700; }, 'chance'],
+      ['too little energy left for the shot', {}, s => { s.c.energy = 14; }, 'energy']
+    ];
+    for (const [name, o, act, reason] of atEnd) t('at the end of the charge, ' + name + ': the charge is lost, the weapon is ready', () => withCharge({}, () => {
+      const s = charging(o); act(s); const early = go(s.w, N - 1), ev = go(s.w, 1), x = ofType(ev, 'ChargeCancelled')[0];
+      return (!ofType(early, 'ChargeCancelled').length && !!x && x.reason === reason && !ofType(ev, 'ShotFired').length && s.wp.state === 'ready' && s.wp.target === 'p2-b') || JSON.stringify([x, s.wp.state]);
+    }));
+    t('a charge starts only with the energy for the whole charge and the shot', () => withCharge({}, () => {
+      const run = energy => {
+        const w = duel(['small_cannon'], 300), c = w.byId.get('p1-a'); c.generation = 0; c.energyMax = 100; c.energy = energy;
+        c.minFireEnergy = 0;    // this test is about paying for the shot
+        SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const ev = go(w, 200), wp = c.weapons[0];
+        return { started: ofType(ev, 'ChargeStarted').length, shots: ofType(ev, 'ShotFired').length, left: c.energy, hold: SIM.holdReason(c, wp, STS.data.weapons.small_cannon, SIM.shotOdds(w, c, wp, w.byId.get('p2-b'))) };
+      };
+      const low = run(16.9), enough = run(17);
+      return (low.started === 0 && low.left === 16.9 && low.hold === 'energy' && enough.started === 1 && enough.shots === 1) || JSON.stringify([low, enough]);
+    }));
+    t('a charge that runs out of energy is cancelled', () => withCharge({}, () => {
+      const s = charging(); go(s.w, 10); s.c.energy = 1; const ev = go(s.w, N * 2), x = ofType(ev, 'ChargeCancelled');
+      return (x.length === 1 && x[0].reason === 'energy' && !ofType(ev, 'ShotFired').length && !ofType(ev, 'ChargeStarted').length && s.c.energy >= 0 && s.c.energy < 0.4 && s.wp.state === 'ready') || JSON.stringify([x, s.c.energy, s.wp.state]);
+    }));
+    t('a charging weapon is shown as charging, filling from empty', () => withCharge({}, () => {
+      const s = charging(), row = () => SIM.combatView.weaponRows(s.w, s.c)[0], a = row(); go(s.w, N / 2); const b = row();
+      return (a.phase === 'charging' && near(a.fraction, 0) === true && near(b.fraction, 0.5) === true && near(b.seconds, 1.5) === true) || JSON.stringify([a, b]);
+    }));
+    t('a new order for the same target keeps the charge', () => withCharge({}, () => {
+      const s = charging(); go(s.w, 10); SIM.assignTarget(s.w, 'p1-a', 0, 'p2-b', { range: 400 }); const kept = s.wp.state === 'charging';
+      return (kept && ofType(go(s.w, N - 10), 'ShotFired').length === 1) || 'bad';
+    }));
+    t('with charge time 0 there is no charge stage, whatever the charge rate', () => {
+      const run = rate => withCharge({ chargeTime: 0, chargeRate: rate }, () => {
+        const w = duel(['small_cannon'], 300, { seed: 7 }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const e = go(w, 700);
+        // the shot memory keeps a copy of the weapon's stats, the rate under test included: left out of the comparison
+        return { e, text: JSON.stringify(e) + JSON.stringify(JSON.parse(SIM.snapshot(w)), (k, v) => (k === 'stats' ? undefined : v)) };
+      });
+      const a = run(0), b = run(50);
+      return (a.text === b.text && ofType(a.e, 'ShotFired').length > 1 && !a.e.some(x => x.type === 'ChargeStarted' || x.type === 'ChargeCancelled')) || 'bad';
+    });
+
     g('8 Cooldown and fire criteria (7.2, 8.4)');
-    t('cooldown: the next aim starts exactly cooldown seconds after the shot (3 s Small, 6 s Medium)', () => {
-      return [['small_cannon', 3], ['medium_cannon', 6]].every(([wt, cd]) => {
+    t('asteroid edge light and halos are on by default, can be turned off and are remembered', () => {
+      const mem = {}, st = { getItem: k => mem[k] || null, setItem: (k, v) => { mem[k] = v; } }, a = STS.createSettings(st);
+      const on = a.get('asteroidRim') === true && a.get('asteroidHalo') === true;
+      a.set('asteroidRim', false); a.set('asteroidHalo', false); const b = STS.createSettings(st);
+      const d = STS.createSettings(null), K = ['asteroidRimOpacity', 'asteroidRimFadeDist', 'asteroidRimFadeMin', 'asteroidRimFadeMinDist', 'asteroidHaloOpacity', 'asteroidHaloSize'];
+      const nums = K.map(k => d.get(k)).join() === '1,200,0.25,50,0.35,1.1' && d.set('asteroidRimFadeDist', 400) && !d.set('asteroidRimFadeMin', 2) && !d.set('asteroidHaloSize', 0) && !d.set('asteroidRimFadeMinDist', -1);
+      if (!nums) return 'numbers';
+      return (on && b.get('asteroidRim') === false && b.get('asteroidHalo') === false && !b.set('asteroidHalo', 1)) || 'bad';
+    });
+    t('smooth edges during effects: on by default, can be turned off and is remembered', () => {
+      const mem = {}, st = { getItem: k => mem[k] || null, setItem: (k, v) => { mem[k] = v; } }, a = STS.createSettings(st);
+      const on = a.get('smoothDistortion') === true; a.set('smoothDistortion', false);
+      return (on && STS.createSettings(st).get('smoothDistortion') === false && !a.set('smoothDistortion', 1)) || 'bad';
+    });
+    t('Tactical info: hull name, cost with components, role, visibility and energy as they are now; off by default', () => {
+      const w = duel(['small_cannon'], 300), c = w.byId.get('p1-a'); c.energy = 12;
+      const x = SIM.combatView.tactical(w, c), cost = STS.rules.validateCraft({ hull: c.hull, equipment: c.equipment }).cost;
+      const ok = x.name === c.hullDef.name && x.cost === cost && x.energy === 12 && x.visibility === Math.round(SIM.visibilityOf(w, c)) && !!x.role;
+      return (ok && STS.createSettings(null).get('tacticalInfo') === false && STS.createSettings(null).get('randomHullSeed') === false) || JSON.stringify(x);
+    });
+    t('Danger zones: off by default; drawn around the hull, around the light ball while a bloom runs, and not for a craft that is gone', () => {
+      const at = (o) => STS.view.fxMath.dangerZoneCentre(Object.assign({ drawn: true, dissolving: false, destroyed: false, blooming: false }, o));
+      const got = [STS.createSettings(null).get('dangerZones'), at({}), at({ blooming: true }), at({ blooming: true, drawn: false }),
+        at({ destroyed: true }), at({ drawn: false }), at({ dissolving: true, blooming: true })].map(String).join();
+      return got === 'false,hull,ball,ball,null,null,null' || got;
+    });
+    t('the Tactical info ray tip is straight above the ship, and grows with the camera distance beyond 3000 u', () => {
+      const M = STS.view.fxMath, at = (dist) => M.rayTip({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: dist }, { x: 0, y: 1, z: 0 }, 450);
+      return (near(at(1000).y, 450) === true && near(at(6000).y, 900) === true && near(at(1000).x, 0) === true) || JSON.stringify([at(1000), at(6000)]);
+    });
+    t('cooldown: the next shot at the same target comes exactly cooldown seconds after the last, without a new aim', () => {
+      return ['small_cannon', 'medium_cannon'].every(wt => {
         const w = duel([wt], 300, { hullA: 'mole', seed: 5 }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const e = go(w, 700);
-        const s = ofType(e, 'ShotFired'), a = ofType(e, 'AimStarted');
-        return s.length >= 2 && a[1].tick === s[0].tick + Math.round(cd / TICK) && s[1].tick === a[1].tick + Math.ceil(a[1].aimTime / TICK - 1e-9);
+        const s = ofType(e, 'ShotFired'), cd = Math.round(STS.data.weapons[wt].cooldown / TICK);
+        return s.length >= 2 && ofType(e, 'AimStarted').length === 1 && s[1].tick === s[0].tick + cd;
       }) || 'bad';
     });
-    t('fire at will fires at the end of the aim at any hit chance, even 20%', () => { const w = duel(['small_cannon'], 1700); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const s = ofType(go(w, 120), 'ShotFired'); return (s.length === 1 && near(s[0].chance, 20) === true) || JSON.stringify(s); });
+    t('a target chosen anew during the cooldown needs a new aim, even the one chosen before', () => {
+      return ['other', 'cleared'].every(how => {
+        const w = duel(['small_cannon'], 300, { seed: 2 }), b = w.byId.get('p2-b'), c2 = Object.assign({}, b, { id: 'p2-c', y: 1700 });
+        w.crafts.push(c2); w.byId.set('p2-c', c2);
+        SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); let shot = null; for (let i = 0; i < 200 && !shot; i++) shot = ofType(go(w, 1), 'ShotFired')[0];
+        if (how === 'other') SIM.assignTarget(w, 'p1-a', 0, 'p2-c'); else SIM.clearTarget(w, 'p1-a', 0);
+        SIM.assignTarget(w, 'p1-a', 0, 'p2-b');
+        const e = go(w, Math.ceil(STS.data.weapons.small_cannon.cooldown / TICK) + 1);
+        return shot && ofType(e, 'AimStarted').length === 1 && !ofType(e, 'ShotFired').length;
+      }) || 'bad';
+    });
+    t('fire at will fires at the end of the aim at any hit chance, even 20%', () => { const w = duel(['small_cannon'], 1700); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const s = ofType(go(w, 120), 'ShotFired'); return (s.length >= 1 && near(s[0].chance, 20) === true) || JSON.stringify(s); });
     t('out of range: the aim finishes, the weapon waits (no new aim), and fires the tick the target is inside the maximum range', () => {
       const w = duel(['small_cannon'], 2100), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const e1 = go(w, 300);
       const ok1 = ofType(e1, 'ShotFired').length === 0 && ofType(e1, 'AimStarted').length === 1 && c.weapons[0].state === 'ready';
@@ -809,44 +974,177 @@
       return (f('small_cannon', 2000) === 1 && f('small_cannon', 2001) === 0 && f('medium_cannon', 3000) === 1 && f('medium_cannon', 3001) === 0) || 'bad';
     });
 
+    g('8 Hold reasons and aim progress (combat UI)');
+    const readyAt = dist => { const w = duel(['small_cannon'], dist), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); return { w, c, wp: c.weapons[0], def: W.small_cannon }; };
+    const why = s => { const odds = SIM.shotOdds(s.w, s.c, s.wp, s.w.byId.get('p2-b')); const r = SIM.holdReason(s.c, s.wp, s.def, odds); return SIM.holdsFire(s.c, s.wp, s.def, odds) === (r !== null) ? r : 'holdsFire disagrees'; };
+    t('holdReason: null when nothing holds the shot', () => eq(why(readyAt(300)), null));
+    t('holdReason: range beyond the maximum, also when the order would hold too', () => {
+      const s = readyAt(W.small_cannon.maxRange + 1), a = why(s); Object.assign(s.wp, { holdRange: 100, minChance: 101 }); s.c.energy = -1;
+      return eq([a, why(s)].join(), 'range,range');
+    });
+    t('holdReason: orderRange beyond the order distance, not at it', () => {
+      const s = readyAt(300); s.wp.holdRange = 299; const a = why(s); s.wp.holdRange = 300;
+      return eq([a, why(s)].join(), 'orderRange,');
+    });
+    t('holdReason: chance below the order hit chance', () => { const s = readyAt(300); s.wp.minChance = 101; return eq(why(s), 'chance'); });
+    t('holdReason: energy below the shot energy', () => {
+      const s = readyAt(300); s.def = Object.assign({}, s.def, { shotEnergy: 10 }); s.c.energy = 9;
+      s.c.minFireEnergy = 0; const a = why(s); s.c.energy = 10;
+      return eq([a, why(s)].join(), 'energy,');
+    });
+    const floored = (energy, level = 0.2) => { const s = readyAt(300); s.def = Object.assign({}, s.def, { shotEnergy: 10 });
+      s.c.minFireEnergy = level * 100; s.c.energyMax = 100; s.c.energy = energy; return why(s); };
+    t('holdReason: lowEnergy when the shot would pass the ceasefire level, not when it ends on it', () => eq([floored(29), floored(30), floored(10, 0)].join(), 'lowEnergy,,'));
+    t('minimum energy to fire is a craft setting: 13% unless the craft sets its own', () => eq([STS.fleet.craftValuesOf({}).minFireEnergy, STS.fleet.readConfig({ role: 'scout', minFireEnergy: 1 }).minFireEnergy].join(), '13,1'));
+    t('aimTotal is the rolled aim time and stays while the aim runs down', () => {
+      const s = readyAt(300), a = ofType(go(s.w, 1), 'AimStarted')[0], t0 = s.wp.aimTotal; go(s.w, 10);
+      return (t0 === a.aimTime && s.wp.aimTotal === a.aimTime && s.wp.aimRemaining < s.wp.aimTotal) || [a.aimTime, t0, s.wp.aimTotal, s.wp.aimRemaining].join();
+    });
+
+    g('Combat view: vitals and build (combat UI)');
+    const CV = () => SIM.combatView;
+    const viewed = (eqA, o) => { const w = duel(eqA, 300, o); return { w, c: w.byId.get('p1-a') }; };
+    t('vitals: energy rate, time to empty only while draining', () => {
+      const s = viewed(['small_cannon'], {}); Object.assign(s.c, { energy: 50, energyMax: 100, generation: 0 }); s.c.hullDef = Object.assign({}, s.c.hullDef, { moveUpkeep: 2 }); s.c.dest = { x: 2000, y: 1500 };
+      const e = CV().vitals(s.w, s.c).energy; s.c.generation = 5; const f = CV().vitals(s.w, s.c).energy;
+      return (e.fraction === 0.5 && near(e.net, -e.use) === true && e.use > 0 && near(e.secondsToEmpty, 50 / e.use) === true && f.secondsToEmpty === null && f.net > 0) || JSON.stringify([e, f]);
+    });
+    t('vitals: offline has a countdown, no use, an offline shield and speed note', () => {
+      const s = viewed(['small_shield'], {}); s.c.offlineUntil = s.w.tick + 125; const v = CV().vitals(s.w, s.c);
+      return (v.energy.offline && v.energy.offlineSeconds === Math.ceil(125 * s.w.dt - 1e-9) && v.energy.use === 0 && v.shield.state === 'offline' && v.speed.note === 'offline') || JSON.stringify(v);
+    });
+    t('shield look: the sphere is hidden while the craft is offline, and is back afterwards with the same charge', () => {
+      const s = viewed(['small_shield'], {}), look = () => CV().shieldLook(s.w, s.c), a = look();
+      s.c.offlineUntil = s.w.tick + 5; const b = look(); s.w.tick = s.c.offlineUntil; const c = look();
+      return (a.up && !b.up && b.frac === a.frac && c.up && c.frac === a.frac) || JSON.stringify([a, b, c]);
+    });
+    t('vitals: no shield is null', () => { const s = viewed(['small_cannon'], {}); return CV().vitals(s.w, s.c).shield === null || 'not null'; });
+    t('vitals: shield full, waiting after a hit, then regenerating, and off when Disabled', () => {
+      const s = viewed(['small_shield'], {}), state = () => CV().vitals(s.w, s.c).shield, delay = DATA().rules.shield.regenDelay, full = state().state;
+      s.c.shield = Object.assign({}, s.c.shield, { integrity: 1 }); s.c.lastHitTick = s.w.tick; const waiting = state();
+      go(s.w, Math.round(delay / TICK)); const after = state().state; SIM.setCondition(s.w, 'p1-a', 'disabled');
+      return (full === 'full' && waiting.state === 'waiting' && waiting.regenIn === delay && after === 'regenerating' && state().state === 'off') || [full, waiting.state, waiting.regenIn, after, state().state].join();
+    });
+    t('vitals: a Reactor Bloom counts down to consumption and explosion', () => {
+      const s = viewed([], {}), R2 = DATA().rules.reactorBloom; SIM.setCondition(s.w, 'p1-a', 'bloom'); const h = CV().vitals(s.w, s.c).hull;
+      return (h.condition === 'bloom' && h.consumedIn === Math.ceil(R2.active) && h.explodesIn === Math.ceil(R2.fuse)) || JSON.stringify(h);
+    });
+    t('vitals: speed notes turning and engines off', () => {
+      const s = viewed([], {}); SIM.orderMove(s.w, 'p1-a', 100, 1500); const turning = CV().vitals(s.w, s.c).speed.note; SIM.setCondition(s.w, 'p1-a', 'damaged');
+      return eq([turning, CV().vitals(s.w, s.c).speed.note].join(), 'turning,enginesOff');
+    });
+    t('components: part ids, zones and widths match the craft and its slots', () => {
+      const s = viewed(['small_cannon', 'small_shield', 'small_cannon'], { hullA: 'mole' }), b = CV().components(s.w, s.c), used = z => b.parts.filter(p => p.zone === z).reduce((n, p) => n + p.width, 0);
+      return (b.parts.map(p => p.partId).join() === [s.c.weapons[0].id, 'p1-a-s0', s.c.weapons[1].id].join() && b.parts.every(p => p.state === 'on' && p.width === DATA().equipment[p.equipId].slots)
+        && ['exterior', 'interior'].every(z => b.slots[z].used === used(z) && b.slots[z].size === s.c.hullDef.slots[z])) || JSON.stringify(b);
+    });
+    t('components: switching with a countdown, then off', () => {
+      const s = viewed(['small_cannon'], {}), id = s.c.weapons[0].id, part = () => CV().components(s.w, s.c).parts[0]; SIM.switchParts(s.w, 'p1-a', [id], 'off'); const a = part();
+      go(s.w, s.c.power.endTick - s.w.tick); const b = part();
+      return (a.state === 'switchingOff' && a.switchSeconds === DATA().rules.energy.powerSwitchSeconds && b.state === 'off' && b.switchSeconds === null) || JSON.stringify([a, b]);
+    });
+    t('components: Damaged loses the weapons and keeps the shield, Disabled loses both', () => {
+      const s = viewed(['small_cannon', 'small_shield'], {}), states = () => CV().components(s.w, s.c).parts.map(p => p.state).join();
+      SIM.setCondition(s.w, 'p1-a', 'damaged'); const a = states(); SIM.setCondition(s.w, 'p1-a', 'disabled');
+      return eq([a, states()].join('|'), 'lost,on|lost,lost');
+    });
+
+    g('Combat view: weapons and order groups (combat UI)');
+    const order = (w, type, n, params) => SIM.actions.set(w, 'p1-a', { type, slot: 'weapon:' + w.byId.get('p1-a').weapons[n].id, params: Object.assign({ targetId: 'p2-b' }, params) });
+    const shape = groups => groups.map(x => [x.type, x.target, x.limit, x.members.map(m => m.group).join('+')].join(':')).join(' ');
+    const trio = () => viewed(['small_cannon', 'small_cannon', 'small_cannon'], { hullA: 'mole' });
+    t('order groups: the same order merges, in G order', () => {
+      const s = trio(); order(s.w, 'shootAtDistance', 2, { distance: 500 }); order(s.w, 'shootAtDistance', 0, { distance: 500 }); order(s.w, 'shootAtDistance', 1, { distance: 500 });
+      const x = CV().orderGroups(s.w, s.c);
+      return (shape(x) === 'shootAtDistance:p2-b:500:G1+G2+G3' && x[0].source.manual && x[0].members.every(m => m.manual && m.uid !== null)) || JSON.stringify(x);
+    });
+    t('order groups: a different limit or type splits', () => {
+      const s = trio(); order(s.w, 'shootAtDistance', 0, { distance: 500 }); order(s.w, 'shootAtDistance', 1, { distance: 600 }); order(s.w, 'shoot', 2);
+      return eq(shape(CV().orderGroups(s.w, s.c)), 'shootAtDistance:p2-b:500:G1 shootAtDistance:p2-b:600:G2 shoot:p2-b::G3');
+    });
+    t('order groups: weapons without an order share one group', () => {
+      const s = trio(); order(s.w, 'shoot', 1); const x = CV().orderGroups(s.w, s.c);
+      return (shape(x) === ':::G1+G3 shoot:p2-b::G2' && x[0].effectiveDistance === null && !x[0].source.manual && x[0].members.every(m => m.uid === null)) || JSON.stringify(x);
+    });
+    t('order groups: the effective distance is the order or the maximum range, whichever is less', () => {
+      const s = trio(), max = DATA().weapons.small_cannon.maxRange; order(s.w, 'shootAtDistance', 0, { distance: max + 50 }); order(s.w, 'shootAtDistance', 1, { distance: max - 50 });
+      return eq(CV().orderGroups(s.w, s.c).slice(0, 2).map(x => x.effectiveDistance).join(), [max, max - 50].join());
+    });
+    t('order groups: a count limit keeps the progress of each weapon', () => {
+      const s = trio(); order(s.w, 'shootTimes', 0, { times: 3 }); order(s.w, 'shootTimes', 1, { times: 3 }); s.c.actions[1].progress.shots = 2;
+      return eq(CV().orderGroups(s.w, s.c)[0].members.map(m => m.progress).join(), '0,2');
+    });
+    t('order groups: a task is named as the source', () => {
+      const s = trio(), [id, def] = Object.entries(STS.mind.data().tasks)[0];
+      s.c.mind = { tasks: { 'weaponGroup:G1': [{ uid: 7, taskId: id }] } }; SIM.actions.set(s.w, 'p1-a', { type: 'shoot', slot: 'weapon:' + s.c.weapons[0].id, params: { targetId: 'p2-b' } }, { owner: 7 });
+      const x = CV().orderGroups(s.w, s.c).find(o => o.type === 'shoot');
+      return (x.source.tasks.join() === def.name && !x.source.manual) || JSON.stringify(x);
+    });
+    t('weapon rows: aiming fills, then cooling drains', () => {
+      const s = viewed(['small_cannon'], {}), row = () => CV().weaponRows(s.w, s.c)[0]; order(s.w, 'shoot', 0); go(s.w, 5); const a = row(), w = s.c.weapons[0];
+      const aim = a.phase === 'aiming' && a.group === 'G1' && near(a.fraction, 1 - w.aimRemaining / w.aimTotal) === true && a.seconds === w.aimRemaining && a.chance > 0 && near(a.distance, 300) === true;
+      go(s.w, Math.ceil(w.aimRemaining / s.w.dt) + 2); const b = row();
+      return (aim && b.phase === 'cooling' && b.fraction > 0 && b.fraction < 1 && b.seconds === w.cooldown && b.reason === null) || JSON.stringify([a, b]);
+    });
+    t('weapon rows: a held weapon says why', () => {
+      const s = viewed(['small_cannon'], {}), w = s.c.weapons[0]; order(s.w, 'shootAtDistance', 0, { distance: 100 }); w.state = 'ready'; const r = CV().weaponRows(s.w, s.c)[0];
+      return (r.phase === 'hold' && r.reason === 'orderRange' && r.fraction === 1 && r.seconds === null) || JSON.stringify(r);
+    });
+    t('weapon rows: switching, off, offline and lost', () => {
+      const s = viewed(['small_cannon'], {}), id = s.c.weapons[0].id, row = () => CV().weaponRows(s.w, s.c)[0], seen = [row().phase];
+      SIM.switchParts(s.w, 'p1-a', [id], 'off'); seen.push(row().phase); const left = row().seconds; go(s.w, s.c.power.endTick - s.w.tick); seen.push(row().phase);
+      s.c.offlineUntil = s.w.tick + 100; seen.push(row().phase); SIM.setCondition(s.w, 'p1-a', 'damaged'); seen.push(row().phase);
+      return (seen.join() === 'idle,switching,off,offline,lost' && near(left, DATA().rules.energy.powerSwitchSeconds) === true) || seen.join() + ' ' + left;
+    });
+    t('converters: listed after the weapons, aiming then transferring, and grouped by their order', () => {
+      const s = viewed(['small_cannon', 'energy_converter'], { hullA: 'mole' }), t2 = s.w.byId.get('p2-b'), v = s.c.converters[0]; s.w.byId.get('p2-b').x = s.c.x + 50;
+      t2.energy = 0; Object.assign(s.c, { energy: 100, energyMax: 100 }); SIM.actions.set(s.w, 'p1-a', { type: 'transfer', slot: 'converter:' + v.id, params: { targetId: 'p2-b' } });
+      const row = () => CV().weaponRows(s.w, s.c)[1]; go(s.w, 1); const a = row(); go(s.w, Math.ceil(v.aimRemaining / s.w.dt) + 1); const b = row(), x = CV().orderGroups(s.w, s.c);
+      return (a.kind === 'converter' && a.group === 'G2' && a.phase === 'aiming' && a.chance === null && b.phase === 'transferring' && shape(x) === ':::G1 transfer:p2-b::G2'
+        && x[1].effectiveDistance === DATA().devices.energy_converter.range) || JSON.stringify([a, b, x]);
+    });
+    t('components: a loadout-file hull gives its own slot sizes', () => {
+      const hullDef = STS.scenario.hullOfLoadout(Object.assign({}, STS.blueprint.fromHull('firefly'), { slots: { exterior: 6, interior: 7 } }));
+      const w = SIM.createWorld({ mapId: 'open_space', width: 4000, height: 3000, diagonal: 5000, players: [{ id: 'p1', team: 0 }],
+        crafts: [{ id: 'p1-a', craftId: 'a', owner: 'p1', team: 0, hull: 'custom', hullDef, equipment: ['small_cannon'], config: {}, x: 100, y: 100, heading: 0 }] }, 1);
+      const b = CV().components(w, w.crafts[0]);
+      return eq([b.slots.exterior.size, b.slots.interior.size, b.parts.length].join(), '6,7,1');
+    });
+    t('reading the view changes nothing in the world', () => {
+      const s = viewed(['small_cannon', 'small_shield'], {}); SIM.assignTarget(s.w, 'p1-a', 0, 'p2-b'); go(s.w, 5); const before = SIM.snapshot(s.w);
+      CV().vitals(s.w, s.c); CV().components(s.w, s.c); return SIM.snapshot(s.w) === before || 'changed';
+    });
+
     g('8 Visibility stacks and hit chance (8.7, 8.8)');
-    t('every shot adds its own stack to the shooter, which compounds (1.2 per Small Cannon shot)', () => {
+    t('every shot adds its points to the shooter (Small Cannon: 200)', () => {
       const w = duel(['small_cannon', 'small_cannon', 'small_cannon', 'small_cannon'], 300, { hullA: 'mole', seed: 4 }), c = w.byId.get('p1-a');
-      for (let i = 0; i < 4; i++) SIM.assignTarget(w, 'p1-a', i, 'p2-b'); const e = go(w, 105), s = ofType(e, 'ShotFired').slice(0, 4);   // all four have fired once by 10.5 s
-      const k = c.debuffs.length;
-      return (s.length === 4 && k === 4 && near(SIM.visibilityOf(w, c), R().visibility(1700, c.debuffs, w.time), 1e-9) === true && near(SIM.visibilityOf(w, c), 1700 * Math.pow(1.2, 4), 1e-6) === true) || [s.length, k].join();
+      for (let i = 0; i < 4; i++) SIM.assignTarget(w, 'p1-a', i, 'p2-b'); const s = []; for (let i = 0; i < 105 && s.length < 4; i++) s.push(...ofType(go(w, 1), 'ShotFired'));   // all four have fired once by 10.5 s
+      return (s.length === 4 && near(SIM.visibilityOf(w, c), 1700 + 4 * 200, 1e-6) === true) || [s.length, SIM.visibilityOf(w, c)].join();
     });
-    t('two Small Cannon shots in a row: shooter visibility is 1000 x 1.2 x 1.2 = 1440 until the first stack is 10 s old', () => {
-      const w = duel(['small_cannon', 'small_cannon'], 300, { hullA: 'mole', seed: 8 }), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); SIM.assignTarget(w, 'p1-a', 1, 'p2-b');
-      let e = [], two = null; for (let i = 0; i < 200 && !two; i++) { e = e.concat(go(w, 1)); if (c.debuffs.length === 2) two = SIM.visibilityOf(w, c) / 1700; }
-      return near(two, 1.44, 1e-9);
-    });
-    t('stacks fade on their own clocks and are pruned after 30 s; visibility returns to base', () => {
-      const w = duel(['small_cannon'], 300, { seed: 6 }), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); let n = 0, shots = [];
-      while (shots.length < 2 && n++ < 600) shots.push(...ofType(go(w, 1), 'ShotFired')); SIM.clearTarget(w, 'p1-a', 0);
-      const t0 = shots[0].time, t1 = shots[1].time; go(w, Math.round((t0 + 25 - w.time) / TICK));        // first stack 25 s old (25% left), second younger
-      const v = SIM.visibilityOf(w, c), want = 1000 * (1 + 0.2 * 0.25) * (1 + R().debuffStrength(0.2, w.time - t1));
-      go(w, 400);
-      return (near(v, want, 1e-6) === true && c.debuffs.length === 0 && near(SIM.visibilityOf(w, c), 1000) === true) || [v, want, c.debuffs.length].join();
+    t('in a world, the points stay for 90 s after the last shot and are gone 175 s after it', () => {
+      const w = duel(['small_cannon'], 300, { seed: 6 }), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); let n = 0, s = null;
+      while (!s && n++ < 600) s = ofType(go(w, 1), 'ShotFired')[0]; SIM.clearTarget(w, 'p1-a', 0);
+      const see = age => { go(w, Math.round((s.time + age - w.time) / TICK)); return SIM.visibilityOf(w, c); };
+      return eq([see(89), see(90), see(135), see(155), see(175)].join(), '1200,1100,1050,1025,1000');
     });
     t('hit chance is rolled at fire time from distance and the target visibility then (min of the two)', () => {
       const w = duel(['small_cannon'], 300); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const s = ofType(go(w, 120), 'ShotFired')[0];
       return (near(s.chance, R().hitChance(300, 1000, W.small_cannon)) === true && near(s.chance, 50) === true && s.visibility === 1000 && near(s.dist, 300) === true) || JSON.stringify(s);
     });
-    t('a target that has fired recently is easier to hit: one 20% stack lifts a Firefly from 50% to 60%', () => {
-      const w = duel(['small_cannon'], 300); w.byId.get('p2-b').debuffs = R().addShotDebuff([], W.small_cannon, 0); SIM.assignTarget(w, 'p1-a', 0, 'p2-b');
+    t('a target that has fired recently is easier to hit: 200 extra points lifts a Firefly from 50% to 60%', () => {
+      const w = duel(['small_cannon'], 300); w.byId.get('p2-b').exposure = R().addExposure(null, W.small_cannon.visibilityGain, 0); SIM.assignTarget(w, 'p1-a', 0, 'p2-b');
       const s = ofType(go(w, 120), 'ShotFired')[0]; return (near(s.chance, 60) === true && near(s.visibility, 1200) === true) || JSON.stringify(s);
     });
     t('the roll: about half of the shots at 50% hit (400 seeds), and ShotFired agrees with the projectile', () => {
-      let hits = 0; for (let seed = 1; seed <= 400; seed++) { const w = duel(['small_cannon'], 300, { seed }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const s = ofType(go(w, 101), 'ShotFired')[0]; if (!s) return 'no shot'; if (s.hit) hits++; if (w.projectiles[0] && w.projectiles[0].hit !== s.hit) return 'mismatch'; }
+      let hits = 0; for (let seed = 1; seed <= 400; seed++) { const w = duel(['small_cannon'], 300, { seed }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); let s = null; for (let i = 0; i < 101 && !s; i++) s = ofType(go(w, 1), 'ShotFired')[0]; if (!s) return 'no shot'; if (s.hit) hits++; if (w.projectiles[0] && w.projectiles[0].hit !== s.hit) return 'mismatch'; }
       return (hits > 160 && hits < 240) || hits;
     });
 
     g('8 Projectiles');
-    t('flight time = distance / (0.1 x D) and the arrival comes on the first tick at or after it', () => {
+    t('flight time = distance / shot speed and the arrival comes on the first tick at or after it', () => {
       const w = duel(['small_cannon'], 1500, { seed: 2 }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const e = go(w, 400), s = ofType(e, 'ShotFired')[0], a = ofType(e, 'ProjectileArrived')[0];
-      const flight = Math.hypot(s.to.x - s.from.x, s.to.y - s.from.y) / (RP.speedFrac * 5000);
-      return (near(s.arrivesAt - s.time, flight, 1e-9) === true && a.projectileId === s.projectileId && a.tick === Math.ceil((s.arrivesAt) / TICK - 1e-9) && a.hit === s.hit && flight > 2.5 && w.projectiles.length <= 1) || JSON.stringify([s.arrivesAt, a && a.tick, flight]);
+      const range = Math.hypot(s.to.x - s.from.x, s.to.y - s.from.y), flight = range / 500;
+      return (near(s.arrivesAt - s.time, flight, 1e-9) === true && a.projectileId === s.projectileId && a.tick === Math.ceil((s.arrivesAt) / TICK - 1e-9) && a.hit === s.hit && flight > 0 && w.projectiles.length <= 1) || JSON.stringify([s.arrivesAt, a && a.tick, flight]);
     });
     t('a shot is not instant: nothing arrives in the tick it leaves, and it is in world.projectiles while flying', () => {
       const w = duel(['small_cannon'], 1000, { seed: 1 }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); let fired = null;
@@ -862,7 +1160,7 @@
     });
     t('the aim point is where the target is at fire time, even if it has moved since the aim began', () => {
       for (let seed = 1; seed <= 40; seed++) {
-        const w = duel(['small_cannon'], 300, { seed }); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); SIM.orderMove(w, 'p2-b', 1900, 1500);
+        const w = duel(['small_cannon'], 300, { seed }); w.byId.get('p2-b').heading = 0; SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); SIM.orderMove(w, 'p2-b', 1900, 1500);
         let s = null; for (let i = 0; i < 130 && !s; i++) { SIM.step(w); s = ofType(w.events.drain(), 'ShotFired')[0]; }
         const b = w.byId.get('p2-b'); if (!s || !s.hit) continue;
         return (s.to.x === b.x && s.to.y === b.y && b.x > 1300 + 50) || [s.to.x, b.x].join();
@@ -875,9 +1173,9 @@
     t('a shot that was rolled as a miss changes nothing on the target (hits count since step 9)', () => {
       for (let seed = 1; seed <= 60; seed++) {
         const w = duel(['small_cannon'], 300, { eqB: ['small_cannon', 'small_shield'], seed }), b = w.byId.get('p2-b'), shield0 = JSON.stringify(b.shield);
-        SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const e0 = go(w, 101), s = ofType(e0, 'ShotFired')[0];
+        SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); const e0 = []; let s = null; for (let i = 0; i < 101 && !s; i++) { e0.push(...go(w, 1)); s = ofType(e0, 'ShotFired')[0]; }
         if (!s || s.hit) continue;
-        const e = e0.concat(go(w, 60));
+        SIM.clearTarget(w, 'p1-a', 0); const e = e0.concat(go(w, 60));
         return (ofType(e, 'ProjectileArrived').length === 1 && !e.some(x => x.type === 'ShieldHit' || x.type === 'ComponentHit') && b.condition === 'intact' && JSON.stringify(b.shield) === shield0 && b.lastHitTick === null && b.x === 1300) || 'changed';
       }
       return 'no miss found';
@@ -894,9 +1192,9 @@
       SIM.setCondition(w, 'p1-a', 'destroyed'); const e = go(w, 400);
       return (fired && ofType(e, 'ProjectileArrived').length === 1 && ofType(e, 'ShotFired').length === 0 && w.projectiles.length === 0) || 'bad';
     });
-    t('a Reactor Bloom craft can still aim and fire during its first 8 s (bloom takes no system away)', () => {
-      const w = duel(['small_cannon'], 300, { seed: 7 }), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); SIM.setCondition(w, 'p1-a', 'bloom'); const e = go(w, 149);   // (an aim takes 6 to 10 s: seed 7 aims in under 8 s)
-      return (ofType(e, 'ShotFired').length === 1 && ofType(e, 'ShotFired')[0].shooterId === 'p1-a' && c.condition === 'bloom') || 'silent';
+    t('a Reactor Bloom craft can still aim and fire before the reactor consumes it (bloom takes no system away)', () => {
+      const w = duel(['small_cannon'], 300, { seed: 7 }), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); SIM.setCondition(w, 'p1-a', 'bloom'); const e = go(w, 149);   // (an aim takes 6 to 10 s: seed 7 aims in time for this run)
+      return (ofType(e, 'ShotFired').length >= 1 && ofType(e, 'ShotFired')[0].shooterId === 'p1-a' && c.condition === 'bloom') || 'silent';
     });
     t('when the target is destroyed: TargetLost, the weapon goes idle without a target, and a shot in flight still lands', () => {
       const w = duel(['small_cannon'], 1800, { seed: 4 }), c = w.byId.get('p1-a'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b'); let fired = null;
@@ -933,7 +1231,7 @@
     t('the whole fight runs on a snapshot of frozen battle data', () => { const b = deepFreeze(JSON.parse(JSON.stringify(mkBattle()))), w = SIM.createWorld(b, 1); w.crafts.forEach((c, i) => c.weapons.forEach((_, k) => SIM.assignTarget(w, c.id, k, w.crafts.find(x => x.team !== c.team).id))); runTicks(w, 500); return true; });
 
 
-    // ---------- Step 9: shields, hit location, outcomes ----------
+    // ---------- Shields, hit location, outcomes ----------
     const RULES = R(), CMP = hl => RULES.buildComposition(H[hl]), MCA = W.medium_cannon.componentAim;
     const stub = (w, vals) => { const st = { n: 0 }; w.random = () => vals[Math.min(st.n++, vals.length - 1)]; return st; };   // fixed rolls; st.n counts the draws
     // Roll values for the location stage of a Firefly/Mole hit: u = 0 lands in the last part (the reactor), u = 0.5 in the hull.
@@ -1022,51 +1320,31 @@
     });
 
     g('9 shield stage (8.9)');
-    t('the four worked examples of 8.9.6 at the preferred range: 10, 5, 95 and 30 percent', () => {
+    const full = 100 * 80 / 210;                                               // Small Cannon (110) on a full Small Shield (100, safe down to 70)
+    t('full test shields: 80/210, 56/378, 100 and 186/378 percent', () => {
       const r4 = [chances('small_cannon', ['small_shield']), chances('small_cannon', ['medium_shield']), chances('medium_cannon', ['small_shield']), chances('medium_cannon', ['medium_shield'])];
-      return (r4.every((c, i) => near(c, [10, 5, 95, 30][i]) === true)) || r4.join();
+      return r4.every((c, i) => near(c, [full, 100 * 56 / 378, 100, 100 * 186 / 378][i]) === true) || r4.join();
     });
     t('a roll below the chance penetrates (location and outcome follow), a roll at or above it is deflected (nothing else happens)', () => {
-      const w = arena('small_cannon', ['small_shield']), st = stub(w, [0.0999, HULLU, 0.5]); const e = hitOnce(w, 'small_cannon'), sh = ofType(e, 'ShieldHit')[0];
-      const w2 = arena('small_cannon', ['small_shield']), st2 = stub(w2, [0.10, HULLU, 0.5]); const e2 = hitOnce(w2, 'small_cannon'), sh2 = ofType(e2, 'ShieldHit')[0];
+      const w = arena('small_cannon', ['small_shield']), st = stub(w, [0.38, HULLU, 0.5]); const e = hitOnce(w, 'small_cannon'), sh = ofType(e, 'ShieldHit')[0];
+      const w2 = arena('small_cannon', ['small_shield']), st2 = stub(w2, [0.39, HULLU, 0.5]); const e2 = hitOnce(w2, 'small_cannon'), sh2 = ofType(e2, 'ShieldHit')[0];
       return (sh.result === 'penetrated' && ofType(e, 'ComponentHit').length === 1 && st.n === 3 && sh2.result === 'deflected' && ofType(e2, 'ComponentHit').length === 0 && st2.n === 1) || [sh.result, st.n, sh2.result, st2.n].join();
     });
-    t('integrity loss: a deflected Small Cannon shot costs 27.5 of a Small Shield, a penetrating one 55; Medium Cannon on a Medium Shield: 72 and 144', () => {
-      const run = (wt, sh, roll) => { const w = arena(wt, [sh]); stub(w, [roll, HULLU, 0.5]); return ofType(hitOnce(w, wt), 'ShieldHit')[0]; };
-      const a = run('small_cannon', 'small_shield', 0.99), b = run('small_cannon', 'small_shield', 0.0), c = run('medium_cannon', 'medium_shield', 0.99), d = run('medium_cannon', 'medium_shield', 0.0);
-      return (near(a.loss, 27.5) === true && near(a.integrity, 72.5) === true && near(b.loss, 55) === true && near(b.integrity, 45) === true &&
-        near(c.loss, 72) === true && near(c.integrity, 108) === true && near(d.loss, 144) === true && near(d.integrity, 36) === true && d.depleted === false) || JSON.stringify([a, b, c, d].map(x => [x.loss, x.integrity]));
+    t('integrity loss is the impact, deflected or penetrated: 110 of a Medium Shield leaves 70', () => {
+      return [0.99, 0.0].every(roll => { const w = arena('small_cannon', ['medium_shield']); stub(w, [roll, HULLU, 0.5]); const sh = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit')[0]; return sh.loss === 110 && sh.integrity === 70; }) || 'bad';
     });
-    t('degradation: after 0, 1, 2 and 3 deflections the chance of a Small Cannon on a Small Shield is 10, 40, 70 and 95 (3 or more = +90, capped at 95)', () => {
-      const w = arena('small_cannon', ['small_shield']); stub(w, [0.999]); const cs = [];
-      for (let i = 0; i < 4; i++) { const sh = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit')[0]; cs.push(sh.chance + ':' + sh.result + ':' + sh.deflections); }
-      return cs.join() === '10:deflected:1,40:deflected:2,70:deflected:3,95:deflected:4' || cs.join();
-    });
-    t('depletion: the deflection that takes the last integrity still counts; the next shot bypasses the shield without a shield roll and goes to the hit location', () => {
-      const w = arena('small_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.999]);
-      for (let i = 0; i < 4; i++) hitOnce(w, 'small_cannon');                    // 100 - 4 x 27.5 clamps at 0 on the fourth deflection
-      const depletedNow = b.shield.integrity === 0 && b.shield.deflections === 4;
+    t('depletion: the shot that takes the last integrity can still be deflected; the next one bypasses without a shield roll', () => {
+      const w = arena('small_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.999]); const first = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit')[0];
       const st = stub(w, [HULLU, 0.5]); const e = hitOnce(w, 'small_cannon'), sh = ofType(e, 'ShieldHit')[0];
-      return (depletedNow && sh.result === 'bypass' && sh.chance === 100 && sh.loss === 0 && comp(e) && st.n === 2 && b.shield.integrity === 0) || [depletedNow, sh && sh.result, st.n].join();
+      return (first.result === 'deflected' && first.depleted && sh.result === 'bypass' && sh.chance === 100 && sh.loss === 0 && comp(e) && st.n === 2 && b.shield.integrity === 0) || [first.result, sh.result, st.n].join();
     });
-    t('integrity never falls below zero', () => { const w = arena('medium_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.0, HULLU, 0.99]); hitOnce(w, 'medium_cannon'); return b.shield.integrity === 0 || b.shield.integrity; });
-    t('distance penalty comes from the fire-time distance of the projectile: 0 -> +30, 300 -> +6, 375 or more -> none', () => {
-      const cs = [0, 300, 375, 2000].map(d => { const w = arena('small_cannon', ['small_shield']); w.byId.get('p2-b').x = 3900; return ofType(hitOnce(w, 'small_cannon', { dist: d }), 'ShieldHit')[0].chance; });
-      return (near(cs[0], 40) === true && near(cs[1], 16) === true && near(cs[2], 10) === true && near(cs[3], 10) === true) || cs.join();
+    t('the distance of the shot does not change the chance', () => {
+      const cs = [0, 300, 2000].map(d => { const w = arena('small_cannon', ['small_shield']); w.byId.get('p2-b').x = 3900; return ofType(hitOnce(w, 'small_cannon', { dist: d }), 'ShieldHit')[0].chance; });
+      return cs.every(c => near(c, full) === true) || cs.join();
     });
-    t('a real shot stores impact, preferred range and fire-time distance, and keeps them when the target moves away before the arrival', () => {
-      for (let seed = 1; seed <= 60; seed++) {
-        const w = duel(['small_cannon'], 300, { eqB: ['small_shield'], seed }), b = w.byId.get('p2-b'); SIM.assignTarget(w, 'p1-a', 0, 'p2-b');
-        let s = null; for (let i = 0; i < 130 && !s; i++) { SIM.step(w); s = ofType(w.events.drain(), 'ShotFired')[0]; }
-        if (!s || !s.hit) continue;
-        const p = w.projectiles[0]; b.x = 3500;                                               // moves 2200 units away; the shot already left
-        const e = go(w, 60), sh = ofType(e, 'ShieldHit')[0];
-        return (p.impact === 110 && p.prefRange === 500 && near(p.dist, 300) === true && sh && near(sh.chance, R().penetrationChance(110, 110, 0, 300, 500)) === true && near(sh.chance, 16) === true) || JSON.stringify([p, sh]);
-      } return 'no hit found';
-    });
-    t('two shots arriving together are resolved in firing order (the second sees one deflection)', () => {
+    t('two shots arriving together are resolved in firing order (the second finds the shield empty)', () => {
       const w = arena('small_cannon', ['small_shield']); stub(w, [0.999]); shoot(w, 'p1-a', 'p2-b', 'small_cannon'); shoot(w, 'p1-a', 'p2-b', 'small_cannon');
-      const sh = ofType(go(w, 1), 'ShieldHit'); return (sh.length === 2 && sh[0].chance === 10 && sh[1].chance === 40) || sh.map(x => x.chance).join();
+      const sh = ofType(go(w, 1), 'ShieldHit'); return (sh.length === 2 && near(sh[0].chance, full) === true && sh[1].result === 'bypass') || sh.map(x => x.chance).join();
     });
     t('a rolled miss draws no number and touches nothing; neither does a shot at a destroyed craft', () => {
       const w = arena('small_cannon', ['small_shield']), st = stub(w, [0.0]), b = w.byId.get('p2-b'), s0 = JSON.stringify(b.shield);
@@ -1083,7 +1361,7 @@
     g('9 outcome: reactor hits and hull hits (8.10.5, 8.10.8)');
     const START = { intact: [], damaged: ['damaged'], disabled: ['disabled'] };
     const fromState = (state, wt, eqB) => { const w = arena(wt, eqB || []); START[state].forEach(c => SIM.setCondition(w, 'p2-b', c)); w.events.drain(); return w; };
-    t('a reactor hit is always a Reactor Bloom, from intact, damaged and disabled craft, with no outcome draw: the craft is consumed after exactly 8 s and the ball explodes after exactly 13.5 s', () => {
+    t('a reactor hit is always a Reactor Bloom, from intact, damaged and disabled craft, with no outcome draw: the craft is consumed after exactly the active time and the ball explodes after exactly the fuse (25 s and 40 s in the game, 15 s and 30 s here)', () => {
       return ['intact', 'damaged', 'disabled'].every(st0 => {
         const w = fromState(st0, 'small_cannon'), b = w.byId.get('p2-b'), st = stub(w, [REACTOR, 0.99]); const e = hitOnce(w, 'small_cannon'), k = w.tick, c = comp(e);
         const early = go(w, 149), ok1 = b.condition === 'bloom' && ofType(early, 'CraftExploded').length === 0 && !ofType(early, 'ConditionChanged').length, e1 = go(w, 1), ok2 = b.condition === 'destroyed' && ofType(e1, 'ConditionChanged').length === 1 && ofType(e1, 'CraftExploded').length === 0;
@@ -1117,6 +1395,11 @@
       const o = u => { const w = arena('small_cannon', []); return comp(hit(w, 'small_cannon', [HULLU, u])).outcome; };
       return [0, 0.69, 0.71, 0.89, 0.91, 0.999].map(o).join() === 'damaged,damaged,disabled,disabled,destroyed,destroyed' || [0, 0.69, 0.71, 0.89, 0.91, 0.999].map(o).join();
     });
+    t('a shot overpenetrates only when impact / hull integrity is strictly above the threshold, and ComponentHit says so', () => {
+      const limit = DATA().rules.overpenetrationRatio, over = STS.rules.overpenetrates;
+      const w = arena('medium_cannon', []); stub(w, [HULLU, 0.5]); const c = comp(hitOnce(w, 'medium_cannon'));
+      return (limit === 0.12 && !over(12, 100) && !over(36, 300) && over(12.1, 100) && over(25, 200) && !over(25, 300) && c.penetrates === true) || JSON.stringify([limit, c.penetrates]);
+    });
     t('ComponentHit carries the roll, the total, the chance of the part (multiplier included) and the hull chances; it replaces HullHit', () => {
       const w = arena('medium_cannon', []); stub(w, [0.9, 0.5]); const e = hitOnce(w, 'medium_cannon'), c = comp(e);
       return (c.component === 'hull' && near(c.total, 287.5) === true && near(c.roll, 28.75) === true && near(c.chance, 69.565, 0.01) === true && near(c.chances.damaged, 45) === true && c.shooterId === 'p1-a' && c.targetId === 'p2-b' && c.weaponId === 'p1-a-w0' && c.projectileId && ofType(e, 'HullHit').length === 0 && !('HullHit' in SIM.events)) || JSON.stringify(c);
@@ -1127,16 +1410,29 @@
     });
 
     g('9 outcome: a craft already in Reactor Bloom');
-    t('a hull hit and a reactor hit each roll a location and emit ComponentHit with outcome null; nothing changes, the countdown is not touched, one draw only', () => {
+    t('a reactor hit on a blooming craft has outcome null: nothing changes, one draw only', () => {
       const w = arena('medium_cannon', []), b = w.byId.get('p2-b'); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain(); const fuse = JSON.stringify(b.bloom), ends = b.bloomEndsAt;
-      return [[0.9, 'hull'], [0.0, 'reactor']].every(([u, where]) => {
+      return [[0.9, 'hull'], [0.0, 'reactor']].filter(x => x[1] === 'reactor').every(([u, where]) => {
         const st = stub(w, [u, 0.99]); const e = hitOnce(w, 'medium_cannon'), c = comp(e);
         return c.component === where && c.outcome === null && c.chances === null && c.targetCondition === 'bloom' && st.n === 1 && b.condition === 'bloom' && ofType(e, 'ConditionChanged').length === 0 && JSON.stringify(b.bloom) === fuse && b.bloomEndsAt === ends;
       }) || 'bad';
     });
-    t('hits during the countdown neither delay nor advance the end: the craft explodes on exactly the tick 300 after the start, also with a reactor hit and a "Destroyed" roll in between', () => {
+    t('hull hits on a blooming craft damage then disable it condition and countdown are untouched and it only gets worse', () => {
+      const w = arena('medium_cannon', []), b = w.byId.get('p2-b'); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain(); const clock = JSON.stringify(b.bloom);
+      const c0 = RULES.resolveHullHit(DATA().weapons.medium_cannon.impact, b.integrity, 0).chances, dis = (c0.damaged + c0.disabled / 2) / 100;
+      const step = roll => { stub(w, [HULLU, roll]); const e = hitOnce(w, 'medium_cannon'); return [comp(e).outcome, b.harm, b.systems.engines, b.systems.weapons, b.systems.shield, ofType(e, 'HarmedInBloom').length, ofType(e, 'CraftExploded').length].join(); };
+      const got = [step(0), step(dis), step(0)];
+      const want = ['damaged,damaged,false,false,true,1,0', 'disabled,disabled,false,false,false,1,0', 'damaged,disabled,false,false,false,0,0'];
+      return (got.join(';') === want.join(';') && b.condition === 'bloom' && JSON.stringify(b.bloom) === clock && !SIM.orderMove(w, 'p2-b', 100, 100).ok) || got.join(';');
+    });
+    t('a Destroyed hull hit on a blooming craft destroys it with an ordinary explosion; there is no bloom any more', () => {
+      const w = arena('medium_cannon', []), b = w.byId.get('p2-b'); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain(); stub(w, [HULLU, 0.999]);
+      const e = hitOnce(w, 'medium_cannon'), later = go(w, 500), x = ofType(e, 'CraftExploded');
+      return (comp(e).outcome === 'destroyed' && b.condition === 'destroyed' && b.bloom === null && b.bloomEndsAt === null && x.length === 1 && x[0].kind === 'explosion' && ofType(later, 'CraftExploded').length === 0) || 'bad';
+    });
+    t('hits during the countdown neither delay nor advance the end: the craft explodes on exactly the tick 300 after the start, also with a reactor hit and a "Damaged" roll in between', () => {
       const w = arena('small_cannon', []), b = w.byId.get('p2-b'); hit(w, 'small_cannon', [REACTOR]); const k = w.tick;
-      go(w, 20); hit(w, 'small_cannon', [REACTOR]); hit(w, 'small_cannon', [HULLU, 0.99]); const e = go(w, 300 - 22);
+      go(w, 20); hit(w, 'small_cannon', [REACTOR]); hit(w, 'small_cannon', [HULLU, 0]); const e = go(w, 300 - 22);
       return (ofType(e, 'CraftExploded').length === 1 && w.tick === k + 300 && b.condition === 'destroyed') || [w.tick - k, b.condition].join();
     });
 
@@ -1151,8 +1447,8 @@
       return (sys === JSON.stringify({ engines: false, weapons: false, shield: true }) && b.speed === 0 && b.dest === null && b.x === x && sh.result === 'deflected' && near(b.shield.integrity, 100, 1e-6) === true && b.weapons[0].state === 'idle' && b.weapons[0].target === null &&
         SIM.orderMove(w, 'p2-b', 100, 100).ok === false && SIM.assignTarget(w, 'p2-b', 0, 'p1-a').ok === false) || JSON.stringify([sys, sh, b.shield]);
     });
-    t('Disabled: engines, weapons AND shield off: no shield roll, no ShieldHit, the shield state is frozen (integrity and deflections kept, no regeneration), orders refused', () => {
-      const w = arena('small_cannon', ['small_cannon', 'small_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon'); hitOnce(w, 'small_cannon');   // two deflections: 45 left
+    t('Disabled: engines, weapons AND shield off: no shield roll, no ShieldHit, the shield state is frozen (integrity kept, no regeneration), orders refused', () => {
+      const w = arena('small_cannon', ['small_cannon', 'medium_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon');   // one deflection: 70 left
       SIM.setCondition(w, 'p2-b', 'disabled'); w.events.drain(); const frozen = JSON.stringify(b.shield), st = stub(w, [HULLU, 0.5]);
       const e = hitOnce(w, 'small_cannon'); go(w, 4000);
       return (JSON.stringify(b.systems) === JSON.stringify({ engines: false, weapons: false, shield: false }) && ofType(e, 'ShieldHit').length === 0 && st.n === 2 && comp(e) && JSON.stringify(b.shield) === frozen && SIM.orderMove(w, 'p2-b', 100, 100).ok === false && SIM.assignTarget(w, 'p2-b', 0, 'p1-a').ok === false) || JSON.stringify([b.shield, st.n]);
@@ -1187,14 +1483,14 @@
     t('a burning craft\'s shield stays operational: it deflects, wears and regenerates as usual; the flags are all still true', () => {
       const w = burning(), b = w.byId.get('p2-b'); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain(); stub(w, [0.99]);
       const e = hitOnce(w, 'small_cannon'), sh = ofType(e, 'ShieldHit')[0]; const after = b.shield.integrity; go(w, 40);
-      return (sh && sh.result === 'deflected' && after === 72.5 && ofType(e, 'ComponentHit').length === 0 && b.systems.engines && b.systems.weapons && b.systems.shield && b.shield.integrity === 72.5) || JSON.stringify(sh);
+      return (sh && sh.result === 'deflected' && after === 0 && ofType(e, 'ComponentHit').length === 0 && b.systems.engines && b.systems.weapons && b.systems.shield && b.shield.integrity === 0) || JSON.stringify(sh);
     });
     t('regeneration also runs while the craft still exists (a shield at 50 with no recent hit gains 1 per second) and stops when the reactor consumes the craft', () => {
       const w = burning(), b = w.byId.get('p2-b'); b.shield.integrity = 50; b.lastHitTick = null; SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 70);
       const a = near(b.shield.integrity, 57, 1e-6); go(w, 130);
       return (a === true && near(b.shield.integrity, 65, 1e-6) === true) || [a, b.shield.integrity].join();
     });
-    t('8 s after the hit the reactor consumes a burning craft: it is eliminated at once (ConditionChanged bloom -> destroyed, cause consumed; MoveCancelled, destination dropped, weapons disarmed, it stops); the explosion is 5.5 s later', () => {
+    t('at the end of the active time the reactor consumes a burning craft: it is eliminated at once (ConditionChanged bloom -> destroyed, cause consumed; MoveCancelled, destination dropped, weapons disarmed, it stops); the explosion is the rest of the fuse later', () => {
       const w = burning(4), b = w.byId.get('p2-b'); SIM.assignTarget(w, 'p2-b', 0, 'p1-a'); SIM.orderMove(w, 'p2-b', 3500, 1500); go(w, 3); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain();
       const early = go(w, 149), still = b.dest !== null && b.condition === 'bloom' && b.speed > 0 && b.systems.engines && b.systems.weapons; const e = go(w, 1), cc = ofType(e, 'ConditionChanged');
       const x1 = b.x, rest = go(w, 149);
@@ -1205,11 +1501,11 @@
     t('bloom from a Damaged or Disabled craft keeps the flags exactly as they were: engines and weapons off, shield on (Damaged) or off (Disabled); orders refused; destroyed at the end', () => {
       return [['damaged', { engines: false, weapons: false, shield: true }], ['disabled', { engines: false, weapons: false, shield: false }]].every(([cond, flags]) => {
         const w = burning(), b = w.byId.get('p2-b'); SIM.setCondition(w, 'p2-b', cond); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain();
-        const same = JSON.stringify(b.systems) === JSON.stringify(flags), st = stub(w, [0.99]), sh = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit');
+        const same = JSON.stringify(b.systems) === JSON.stringify(flags), st = stub(w, [0.99, 0]), sh = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit');
         const shieldOk = cond === 'damaged' ? sh.length === 1 && sh[0].result === 'deflected' : sh.length === 0;          // a Disabled craft has no shield stage: its first draw is the location
         const refused = SIM.orderMove(w, 'p2-b', 100, 100).ok === false && SIM.assignTarget(w, 'p2-b', 0, 'p1-a').ok === false;
         const ex = go(w, 300);
-        return same && shieldOk && st.n === 1 && refused && ofType(ex, 'CraftExploded').length === 1 && b.condition === 'destroyed';
+        return same && shieldOk && st.n === (cond === 'disabled' ? 2 : 1) && refused && ofType(ex, 'CraftExploded').length === 1 && b.condition === 'destroyed';
       }) || 'bad';
     });
 
@@ -1225,12 +1521,12 @@
       const wc = arena('small_cannon', ['small_shield']); SIM.setCondition(wc, 'p2-b', 'disabled'); const sc2 = stub(wc, [HULLU, 0.5]); hitOnce(wc, 'small_cannon');
       return (sa.n === 1 && sb.n === 2 && sc2.n === 2) || [sa.n, sb.n, sc2.n].join();
     });
-    t('reactor hit = shield (if any) and location only: unshielded 1 draw, shielded and penetrating 2; a craft in bloom = location only (1); a destroyed craft = nothing (0)', () => {
+    t('reactor hit = shield (if any) and location only: unshielded 1 draw, shielded and penetrating 2; a craft in bloom hit on the hull = location and outcome (2); a destroyed craft = nothing (0)', () => {
       const wa = arena('small_cannon', []), sa = stub(wa, [REACTOR]); hitOnce(wa, 'small_cannon');
       const wb = arena('small_cannon', ['small_shield']), sb = stub(wb, [0.05, REACTOR]); hitOnce(wb, 'small_cannon');
       const wc = arena('small_cannon', []); SIM.setCondition(wc, 'p2-b', 'bloom'); const sc2 = stub(wc, [HULLU, 0.5]); hitOnce(wc, 'small_cannon');
       const wd = arena('small_cannon', []); SIM.setCondition(wd, 'p2-b', 'destroyed'); const sd = stub(wd, [HULLU]); hitOnce(wd, 'small_cannon');
-      return (sa.n === 1 && sb.n === 2 && sc2.n === 1 && sd.n === 0) || [sa.n, sb.n, sc2.n, sd.n].join();
+      return (sa.n === 1 && sb.n === 2 && sc2.n === 2 && sd.n === 0) || [sa.n, sb.n, sc2.n, sd.n].join();
     });
     t('a craft in bloom with an online shield: shield, then location (2 draws when penetrated, 1 when deflected)', () => {
       const w = arena('small_cannon', ['small_shield']); SIM.setCondition(w, 'p2-b', 'bloom'); const s1 = stub(w, [0.05, REACTOR]); hitOnce(w, 'small_cannon');
@@ -1269,15 +1565,15 @@
 
     g('9 shield regeneration (8.9.9)');
     t('nothing regenerates for 30 s after a hit; then 1 integrity per second', () => {
-      const w = arena('small_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon');              // deflected: 72.5
-      go(w, 299); const before = b.shield.integrity; go(w, 1); const at30 = b.shield.integrity; go(w, 100); const at40 = b.shield.integrity; go(w, 250); const at65 = b.shield.integrity;
-      return (before === 72.5 && near(at30, 72.5, 1e-6) === true && near(at40, 82.5, 1e-6) === true && near(at65, 100, 1e-9) === true && b.shield.integrity <= b.shield.max) || [before, at30, at40, at65].join();
+      const w = arena('small_cannon', ['medium_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon');             // deflected: 70
+      go(w, 299); const before = b.shield.integrity; go(w, 1); const at30 = b.shield.integrity; go(w, 100); const at40 = b.shield.integrity; go(w, 1100); const full = b.shield.integrity;
+      return (before === 70 && near(at30, 70, 1e-6) === true && near(at40, 80, 1e-6) === true && near(full, 180, 1e-9) === true && b.shield.integrity <= b.shield.max) || [before, at30, at40, full].join();
     });
     t('every incoming hit resets the wait, deflected ones included; a miss does not', () => {
-      const w = arena('small_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon'); go(w, 350);        // regenerating
+      const w = arena('small_cannon', ['medium_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon'); go(w, 350);        // regenerating
       const r1 = b.shield.integrity; hitOnce(w, 'small_cannon', { hit: false }); go(w, 50); const afterMiss = b.shield.integrity;
       hitOnce(w, 'small_cannon'); const afterHit = b.shield.integrity; go(w, 299); const quiet = b.shield.integrity; go(w, 51); const again = b.shield.integrity;
-      return (r1 > 72.5 && afterMiss > r1 && quiet === afterHit && again > afterHit) || [r1, afterMiss, afterHit, quiet, again].join();
+      return (r1 > 70 && afterMiss > r1 && quiet === afterHit && again > afterHit) || [r1, afterMiss, afterHit, quiet, again].join();
     });
     t('a depleted shield regenerates too, after 30 s without hits, and is a real shield again (rolled, not bypassed); a Damaged craft keeps it', () => {
       const w = arena('medium_cannon', ['small_shield']), b = w.byId.get('p2-b'); hit(w, 'medium_cannon', [0.0, HULLU, 0.1]);              // penetrates and depletes; hull hit, Damaged
@@ -1285,13 +1581,10 @@
       const st = stub(w, [0.99]); const e = hitOnce(w, 'small_cannon');
       return (dep && near(mid, 50, 1e-6) === true && b.shield.integrity <= 100 && ofType(e, 'ShieldHit')[0].result !== 'bypass' && st.n >= 1) || [dep, mid, b.shield.integrity].join();
     });
-    t('regeneration restores integrity only: the deflection counter stays, so the chance stays raised', () => {
-      const w = arena('small_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon'); hitOnce(w, 'small_cannon'); go(w, 3000);
+    t('a regenerated shield protects fully again', () => {
+      const w = arena('small_cannon', ['medium_shield']); stub(w, [0.99]); const a = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit')[0]; go(w, 3000);
       const sh = ofType(hitOnce(w, 'small_cannon'), 'ShieldHit')[0];
-      return (b.shield.deflections === 3 && sh.chance === 70 && sh.result === 'deflected') || [b.shield.deflections, sh.chance].join();
-    });
-    t('a destroyed craft does not regenerate; neither does a Disabled one (the shield is frozen)', () => {
-      return ['destroyed', 'disabled'].every(cond => { const w = arena('small_cannon', ['small_shield']), b = w.byId.get('p2-b'); stub(w, [0.99]); hitOnce(w, 'small_cannon'); SIM.setCondition(w, 'p2-b', cond); const i0 = b.shield.integrity; go(w, 1000); return b.shield.integrity === i0; }) || 'regenerated';
+      return (sh.chance === a.chance && sh.integrity === 70) || [a.chance, sh.chance].join();
     });
 
     g('9 Reactor Bloom (8.10.5)');
@@ -1301,23 +1594,23 @@
       const mid = go(w, 149), ok2 = ofType(mid, 'CraftExploded').length === 0, e = go(w, 1), x = ofType(e, 'CraftExploded')[0];
       return (ok1 && cc && cc.tick === k + 150 && cc.cause === 'consumed' && ok2 && x && x.tick === k + 300 && near(x.time - k * TICK, 30, 1e-9) === true && near(b.bloom.explodesAt - b.bloom.startedAt, 30, 1e-9) === true && b.condition === 'destroyed') || JSON.stringify([cc, x]);
     });
-    t('the explosion reports the craft, its kind, its place and both zone radii; ConditionChanged bloom -> destroyed (cause consumed) comes 5.5 s earlier; the explosion happens once, at the place where the craft stopped', () => {
+    t('the explosion reports the craft, its kind, its place and both zone radii; ConditionChanged bloom -> destroyed (cause consumed) comes the rest of the fuse earlier; the explosion happens once, at the place where the craft stopped', () => {
       const w = bloomWorld(); SIM.setCondition(w, 'p2-b', 'bloom'); w.events.drain(); const e = go(w, 500), x = ofType(e, 'CraftExploded'), cc = ofType(e, 'ConditionChanged').filter(c => c.craftId === 'p2-b');
       return (x.length === 1 && x[0].craftId === 'p2-b' && x[0].x === 2000 && x[0].y === 1500 && x[0].kind === 'bloom' && x[0].smallRadius === 100 && x[0].largeRadius === 250 && cc.map(c => c.to).join() === 'destroyed' && cc[0].from === 'bloom' && cc[0].cause === 'consumed' && cc[0].tick === x[0].tick - 150) || JSON.stringify(x);
     });
-    t('the craft keeps firing while the bloom runs (first 8 s) and never again once consumed; the ball is no craft: it fires nothing, is no valid target and is not alive', () => {
+    t('the craft keeps firing while the bloom runs (the active time) and never again once consumed; the ball is no craft: it fires nothing, is no valid target and is not alive', () => {
       const w = bloomWorld(7), b = w.byId.get('p2-b'); SIM.assignTarget(w, 'p2-b', 0, 'p1-a'); SIM.setCondition(w, 'p2-b', 'bloom'); const e = go(w, 310);
       const shots = ofType(e, 'ShotFired').filter(s => s.shooterId === 'p2-b'), cc = ofType(e, 'ConditionChanged').find(c => c.cause === 'consumed');
       const r = { ok: false };
       return (shots.length >= 1 && cc && shots.every(s => s.tick < cc.tick) && ofType(go(w, 600), 'ShotFired').filter(s => s.shooterId === 'p2-b').length === 0 && b.weapons[0].target === null && r.ok === false && !w.alive().includes(b)) || [shots.length, r.reason].join();
     });
     t('a shot in flight at the moment the craft is consumed does nothing to it (no shield, no hit)', () => {
-      const w = bloomWorld(); SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 148); w.events.drain(); const p = shoot(w, 'p1-a', 'p2-b', 'small_cannon'); p.arrivesAt = w.time + 3 * TICK; const e = go(w, 30);   // arrives 1 tick after the consumption (tick 80)
+      const w = bloomWorld(); SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 148); w.events.drain(); const p = shoot(w, 'p1-a', 'p2-b', 'small_cannon'); p.arrivesAt = w.time + 3 * TICK; const e = go(w, 30);   // arrives 1 tick after the consumption (tick 150)
       return (ofType(e, 'ShieldHit').length + ofType(e, 'ComponentHit').length === 0 && ofType(e, 'ProjectileArrived').every(a => a.targetAlive === false) && ofType(e, 'ConditionChanged').length === 1) || JSON.stringify(e.map(x => x.type));
     });
-    t('a reactor hit through the real arrival path starts the bloom: explosion 13.5 s later, further hits (even a hull roll of Destroyed) do not shorten it', () => {
+    t('a reactor hit through the real arrival path starts the bloom: explosion one fuse later, further hits that do not destroy the craft do not shorten it', () => {
       const w = arena('small_cannon', []), b = w.byId.get('p2-b'); hit(w, 'small_cannon', [REACTOR]); const k = w.tick, cond = b.condition;
-      hit(w, 'small_cannon', [HULLU, 0.99]); const mid = b.condition; const e = go(w, 299);
+      hit(w, 'small_cannon', [HULLU, 0]); const mid = b.condition; const e = go(w, 299);
       return (cond === 'bloom' && mid === 'bloom' && b.bloom.startedTick === k && ofType(e, 'CraftExploded').length === 1 && b.condition === 'destroyed' && w.tick === k + 300) || [cond, mid, w.tick - k].join();
     });
     t('the debuffs reach every craft in the large zone, of any faction, and not the destroyed ones or those further away', () => {
@@ -1330,11 +1623,11 @@
       const at0 = SIM.visibilityOf(w, a); go(w, 149); const at149 = SIM.visibilityOf(w, a); go(w, 1); const at150 = SIM.visibilityOf(w, a);
       return (before[0] === 1000 && before[1] === 1000 && near(at0, 1500, 1e-9) === true && near(at149, 1500, 1e-9) === true && at150 === 1000 && SIM.visibilityOf(w, far) === 1000 && a.blast.length === 0) || [before, at0, at149, at150].join();
     });
-    t('the x1.5 multiplies with shot stacks (8.8.3) and so does a second explosion', () => {
+    t('the x1.5 multiplies base plus shot points (8.8.3) and so does a second explosion', () => {
       const w = bloomWorld(); const a = w.byId.get('p1-a'), m = w.byId.get('p2-mate'); m.x = 2350; m.y = 1500;                       // mate burns 150 from a (and 350 from b, outside its zones)
-      a.debuffs = R().addShotDebuff([], W.small_cannon, 30 - 5);                                                           // a shot stack that is 5 s old when both explode
+      a.exposure = R().addExposure(null, W.small_cannon.visibilityGain, 30 - 5);                                                           // shot points that are 5 s old when both explode
       SIM.setCondition(w, 'p2-b', 'bloom'); SIM.setCondition(w, 'p2-mate', 'bloom'); go(w, 300);
-      return (near(SIM.visibilityOf(w, a), 1000 * 1.2 * 1.5 * 1.5, 1e-6) === true) || SIM.visibilityOf(w, a);
+      return (near(SIM.visibilityOf(w, a), 1200 * 1.5 * 1.5, 1e-6) === true) || SIM.visibilityOf(w, a);
     });
     t('the hit chance on a nearby craft follows the x1.5: x1.5 on the visibility of the target reaches the shot odds', () => {
       const w = bloomWorld(); SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 300); const a = w.byId.get('p1-a'), c = w.byId.get('p2-f');
@@ -1350,13 +1643,18 @@
       return (near(in1.aimTime, 10) === true && near(out.aimTime, 8) === true && near(last.aimTime, 10) === true) || [in1.aimTime, last && last.aimTime, out.aimTime].join();
     });
     t('an aim already in progress is stretched once: its remaining time x 1.25 at the explosion (default #12)', () => {
-      const w = bloomWorld(); const a = w.byId.get('p1-a'); a.weapons[0].type = 'medium_cannon'; w.random = () => 0.999; SIM.assignTarget(w, 'p1-a', 0, 'p2-f'); SIM.setCondition(w, 'p2-b', 'bloom');
-      go(w, 299); const r0 = a.weapons[0].aimRemaining, st = a.weapons[0].state; go(w, 1); const r1 = a.weapons[0].aimRemaining;
+      const w = bloomWorld(); const a = w.byId.get('p1-a'); a.weapons[0].type = 'medium_cannon'; w.random = () => 0.999; SIM.setCondition(w, 'p2-b', 'bloom');
+      go(w, 250); SIM.assignTarget(w, 'p1-a', 0, 'p2-f'); go(w, 49); const r0 = a.weapons[0].aimRemaining, st = a.weapons[0].state; go(w, 1); const r1 = a.weapons[0].aimRemaining;
       return (st === 'aiming' && r0 > 1 && near(r1, r0 * 1.25 - TICK, 1e-9) === true) || [st, r0, r1].join();
+    });
+    t('a stretched aim adds the same seconds to aimTotal, so the time already aimed stays', () => {
+      const w = bloomWorld(); const a = w.byId.get('p1-a'), wp = a.weapons[0]; wp.type = 'medium_cannon'; w.random = () => 0.999; SIM.setCondition(w, 'p2-b', 'bloom');
+      go(w, 250); SIM.assignTarget(w, 'p1-a', 0, 'p2-f'); go(w, 49); const r0 = wp.aimRemaining, total0 = wp.aimTotal; go(w, 1);
+      return (near(wp.aimTotal, total0 + r0 * 0.25, 1e-9) === true && near(wp.aimTotal - wp.aimRemaining, total0 - r0 + TICK, 1e-9) === true) || [total0, r0, wp.aimTotal, wp.aimRemaining].join();
     });
     t('craft outside the blast keep their aims untouched', () => {
       const w = bloomWorld(); const f = w.byId.get('p2-f'); f.weapons.push({ id: 'p2-f-w0', type: 'medium_cannon', state: 'idle', target: null, aimRemaining: 0, cooldown: 0 });
-      w.random = () => 0.999; SIM.assignTarget(w, 'p2-f', 0, 'p1-a'); SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 299); const r0 = f.weapons[0].aimRemaining; go(w, 1);
+      w.random = () => 0.999; SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 250); SIM.assignTarget(w, 'p2-f', 0, 'p1-a'); go(w, 49); const r0 = f.weapons[0].aimRemaining; go(w, 1);
       return (f.weapons[0].state === 'aiming' && near(f.weapons[0].aimRemaining, r0 - TICK, 1e-9) === true) || [r0, f.weapons[0].aimRemaining].join();
     });
     t('outside the small zone the explosion damages nobody: conditions and shields are unchanged', () => {
@@ -1405,10 +1703,10 @@
       const w = zoneWorld([['sh', 1, 8, { eq: ['small_shield'] }]]), c = w.byId.get('sh'), st = stub(w, [HULLU, 0.99]); hitOnce(w, 'small_cannon');
       return (c.condition === 'damaged' && c.shield.integrity === c.shield.max && c.lastHitTick === null && st.n === 2) || [c.condition, st.n].join();
     });
-    t('a condition only gets worse: Disabled stays Disabled; a burning craft stays in its bloom with all systems and its countdown', () => {
+    t('a condition only gets worse: Disabled stays Disabled; a burning craft is damaged and keeps its bloom and countdown', () => {
       const w = zoneWorld([['dis', 1, 8], ['burn', 1, -8]]); SIM.setCondition(w, 'dis', 'disabled'); SIM.setCondition(w, 'burn', 'bloom');
       const b = w.byId.get('burn'), fuse = JSON.stringify(b.bloom), x = boom(killed(w))[0];
-      return (x.damaged.length === 0 && w.byId.get('dis').condition === 'disabled' && b.condition === 'bloom' && b.systems.engines && b.systems.weapons && JSON.stringify(b.bloom) === fuse && x.affected.length === 2) || JSON.stringify(x);
+      return (x.damaged.join() === 'burn' && w.byId.get('dis').condition === 'disabled' && b.condition === 'bloom' && b.harm === 'damaged' && !b.systems.engines && !b.systems.weapons && b.systems.shield && JSON.stringify(b.bloom) === fuse && x.affected.length === 2) || JSON.stringify(x);
     });
     t('the zones belong to the craft that explodes; the size of the craft in reach counts only for touching', () => {
       const d = ZONE.firefly[0] + RAD('firefly') + 1;                          // beyond a Firefly small zone for a Firefly, touching it for the bigger Mole
@@ -1435,7 +1733,7 @@
       return (x.map(e => e.craftId).join() === 'p2-b,same' && x[0].removed.length === 0 && !s.removed && s.condition === 'destroyed' && x[1].removed.join() === 'third' && w.byId.get('third').removed) || x.map(e => e.craftId + ':' + e.removed.join('+')).join();
     });
     t('a removed craft is gone from the fight: not alive, weapons drop it, a shot in flight does nothing to it', () => {
-      const w = zoneWorld([['n', 1, 8]]); SIM.assignTarget(w, 'p1-a', 0, 'n'); SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 299);
+      const w = zoneWorld([['n', 1, 8]]); SIM.setCondition(w, 'p2-b', 'bloom'); go(w, 299); SIM.assignTarget(w, 'p1-a', 0, 'n'); go(w, 1);
       shoot(w, 'p1-a', 'n', 'small_cannon'); const e = go(w, 2);
       return (!w.alive().some(c => c.id === 'n') && w.byId.get('p1-a').weapons[0].target === null && ofType(e, 'ShieldHit').length + ofType(e, 'ComponentHit').length === 0) || 'bad';
     });
@@ -1503,7 +1801,7 @@
     });
     t('the whole battle also runs on frozen battle data', () => { const b = deepFreeze(JSON.parse(JSON.stringify(mkBattle()))), w = SIM.createWorld(b, 2); w.crafts.forEach(c => c.weapons.forEach((_, k) => SIM.assignTarget(w, c.id, k, w.crafts.find(x => x.team !== c.team).id))); runTicks(w, 3000); return true; });
 
-    // ---------- Step 10: thinking clock and jumps ----------
+    // ---------- Thinking clock and jumps ----------
     const CYC = Math.round(DATA().decisions.craftValues.thinkCycle.def / TICK), AU = DATA().rules.autonomy;
     const IDLE10 = { role: 'scout' };
     /** Battle of hand-placed craft. spec: { id, team, x, y, hull?, eq?, cfg?, auth? }. */
@@ -1514,21 +1812,20 @@
     const sp = (id, team, x, y, o = {}) => Object.assign({ id, team, x, y }, o);
     const SC1 = ['small_cannon'];
 
-    // Nothing starts a jump in the game any more (plan decision D12): the tests start one with beginJump.
+    // Nothing starts a jump in the game any more (DECISIONS D12): the tests start one with beginJump.
     const jumpTo = (w, c, dest) => SIM.beginJump(w, c, dest, Math.hypot(dest.x - c.x, dest.y - c.y));
     /** Runs fn with a recorder in place of sim.think (the craft ids and ticks at which the clock lets a craft think). */
     const spyThink = fn => { const at = [], old = SIM.think; SIM.think = (w, c) => at.push({ id: c.id, tick: w.tick }); try { return fn(at); } finally { SIM.think = old; } };
     g('10 Direct movement or jump (9.2)');
     const startAt = (hull, d, extra = {}) => { const w = W10([sp('p1-a', 0, 500, 1500, { hull }), sp('p2-b', 1, 3900, 2900)], { autonomy: false }), A = w.byId.get('p1-a'); if (extra.cond) SIM.setCondition(w, 'p1-a', extra.cond); return { w, A, how: R().chooseMovement(H[hull], d, w.diagonal).mode }; };
     t('Firefly: direct just below the crossover (0.152 D), jump just above, direct again beyond the range 0.2 D', () => {
-      const D = 5000, x = R().jumpCrossoverFrac(H.firefly) * D, res = [x - 1, x + 1, 0.2 * D - 1, 0.2 * D + 1].map(d => startAt('firefly', d).how);
+      const D = 5000, x = R().jumpCrossover(H.firefly), res = [x - 1, x + 1, 0.2 * D - 1, 0.2 * D + 1].map(d => startAt('firefly', d).how);
       return res.join() === 'direct,jump,jump,direct' || res.join();
     });
     t('Mole: direct just below 0.201 D, jump just above, direct beyond 0.4 D', () => {
-      const D = 5000, x = R().jumpCrossoverFrac(H.mole) * D, res = [x - 1, x + 1, 0.4 * D - 1, 0.4 * D + 1].map(d => startAt('mole', d).how);
+      const D = 5000, x = R().jumpCrossover(H.mole), res = [x - 1, x + 1, 0.4 * D - 1, 0.4 * D + 1].map(d => startAt('mole', d).how);
       return res.join() === 'direct,jump,jump,direct' || res.join();
     });
-    t('the crossover is 0.152 D (Firefly) and 0.201 D (Mole), as in 9.2', () => near(R().jumpCrossoverFrac(H.firefly), 0.152, 0.0015) === true && near(R().jumpCrossoverFrac(H.mole), 0.201, 0.0015) === true);
 
     g('10 Jump (9.2)');
     const jumper = (hull, d, o = {}) => { const w = W10([sp('p1-a', 0, 500, 1500, { hull, eq: o.eq || [] }), sp('p2-b', 1, 3900, 2900)].concat(o.more || []), { autonomy: o.autonomy === true, seed: o.seed || 1 }), A = w.byId.get('p1-a'); jumpTo(w, A, { x: 500 + d, y: 1500 }); return { w, A }; };
@@ -1572,7 +1869,7 @@
       const w = W10([sp('p1-a', 0, 1000, 1500, { eq: SC1 }), sp('p2-b', 1, 1400, 1500, { eq: ['small_shield'] })], { autonomy: false }), A = w.byId.get('p1-a'), B = w.byId.get('p2-b'), a = A.weapons[0];
       a.target = 'p2-b'; a.state = 'ready'; const st = stub(w, [0.0, 0.25, 0.5]);                       // first draw: hit roll 0 = a hit
       const shot = ofType(go(w, 1), 'ShotFired')[0]; if (!shot.hit) return 'the shot should have been a hit';
-      jumpTo(w, B, { x: 1400, y: 2300 }); const drawn = st.n;
+      SIM.clearTarget(w, 'p1-a', 0); jumpTo(w, B, { x: 1400, y: 2300 }); const drawn = st.n;
       const ev = go(w, 40), red = ofType(ev, 'ProjectileRedirected'), arr = ofType(ev, 'ProjectileArrived');
       return (red.length === 1 && arr.length === 1 && !arr[0].hit && !ofType(ev, 'ShieldHit').length && !ofType(ev, 'ComponentHit').length && B.condition === 'intact' && B.shield.integrity === B.shield.max && drawn === 3) || [red.length, arr.length, drawn].join();
     });
@@ -1607,7 +1904,7 @@
       return (A.jump === before && at.filter(x => x.id === 'p1-a').length === 1 && A.think.nextTick === due + CYC) || 'skipped or disturbed ' + A.think.nextTick;
     }));
 
-    // Ten against ten on Asteroid Field, for the whole-fight tests that wait for plan step S30.
+    // Ten against ten on Asteroid Field, for the whole-fight tests.
     const fleet10 = () => { const crafts = [];
       for (let team = 0; team < 2; team++) for (let i = 0; i < 10; i++) {
         const hull = i % 3 === 2 ? 'mole' : 'firefly', eq = hull === 'mole' ? ['medium_cannon', 'small_shield'] : (i % 2 ? ['small_cannon', 'small_shield'] : ['small_cannon', 'small_cannon']);
@@ -1616,7 +1913,7 @@
           x: team ? 3700 : 300, y: 150 + i * 280, heading: team ? Math.PI : 0 });
       }
       return { mapId: 'asteroid_field', width: 4000, height: 3000, diagonal: 5000, players: [{ id: 'p1', team: 0 }, { id: 'p2', team: 1 }], crafts }; };
-    // ---------------------------------------------------------------- step 11: combat effects (the pure part; nothing here needs three.js)
+    // ---------------------------------------------------------------- Combat effects (the pure part; nothing here needs three.js)
     const FX = () => STS.view.fxMath, VWX = () => DATA().view;
     g('11 Effect scale (kappa, reference v12)');
     t('effects: (d / 100) ^ 0.7 between 0.8 and 6: 1 at 100, 6 far away, 0.8 close up', () => near(FX().kappa(100, false), 1, 1e-9) === true && near(FX().kappa(1e6, false), 6) === true && near(FX().kappa(5, false), 0.8) === true || 'bad');
@@ -1634,13 +1931,12 @@
     t('missing settings mean the original behaviour (motOf of an empty weapon)', () => { const m = FX().motOf({}, 'ln'); return (m.f === 0 && m.h === 0 && m.a === 0 && m.cap === 0) || JSON.stringify(m); });
 
     g('11 Shields: radius and ring states');
-    t('radius multiple by class diameter: 4 at 5 and below, 2 at 20, 1 at 50 and above, straight lines between', () => (near(FX().shieldMul(5), 4) === true && near(FX().shieldMul(1), 4) === true && near(FX().shieldMul(20), 2) === true && near(FX().shieldMul(50), 1) === true && near(FX().shieldMul(100), 1) === true && near(FX().shieldMul(12.5), 3) === true && near(FX().shieldMul(35), 1.5) === true) || 'bad');
-    t('the sphere always clears the hull: Firefly and Mole spheres are bigger than the craft', () => ['firefly', 'mole'].every(h => { const sp = STS.shipModel.shipSpec(h); return FX().shieldRadius(sp.diameter, sp.radius) > sp.radius * 1.5; }));
-    t('Cannon 1 and Cannon 2 (power 2.3 both): an absorbed hit shows a ring two thirds of the way', () => { const w = VWX().weaponFx; return (near(FX().ringFactor('deflected', w.small_cannon.power), 0.6667) === true && near(FX().ringFactor('deflected', w.medium_cannon.power), 0.6667) === true) || 'bad'; });
+    t('every shield sphere is view.shield.radius x the craft radius', () => ['firefly', 'raptor', 'bastion'].every(h => { const sp = STS.shipModel.shipSpec(h); return near(FX().shieldRadius(sp.radius), DATA().view.shield.radius * sp.radius) === true; }));
+    t('Cannon 1 and Cannon 2 (power 2.3 both): an absorbed hit shows a ring two thirds of the way', () => { const w = { small_cannon: STS.projectiles.get('small_cannon'), medium_cannon: STS.projectiles.get('medium_cannon') }; return (near(FX().ringFactor('deflected', w.small_cannon.power), 0.6667) === true && near(FX().ringFactor('deflected', w.medium_cannon.power), 0.6667) === true) || 'bad'; });
     t('ring thresholds: none below 1.1, 2/3 from 1.1 up to (not including) 2.5, the equator from 2.5', () => (FX().ringFactor('deflected', 1.099) === 0 && near(FX().ringFactor('deflected', 1.1), 0.6667) === true && near(FX().ringFactor('deflected', 2.499), 0.6667) === true && FX().ringFactor('deflected', 2.5) === 1 && FX().ringFactor('deflected', 9) === 1) || 'bad');
     t('a penetration always gets the penetration ring (0.75), whatever the power; a bypass (empty shield) shows nothing', () => (FX().ringFactor('penetrated', 0.1) === 0.75 && FX().ringFactor('penetrated', 5) === 0.75 && FX().ringFactor('bypass', 5) === 0 && FX().ringFactor('whatever', 5) === 0) || 'bad');
     t('a weak shot on a big craft reacts smaller (scale factor between 0.1 and 1); a strong shot on a small craft does not', () => (FX().shieldReaction(1, 2.9).fx === 1 && near(FX().shieldReaction(1, 40).fx, 0.25) === true && FX().shieldReaction(0.01, 100).fx === 0.1) || 'bad');
-    t('the shield data has every key the sphere, flashes and particles read', () => { const k = ['color', 'opacity', 'pulse', 'pulseTime', 'strong', 'hitDrop', 'recover', 'wave', 'waveTime', 'ringNone', 'ringFull', 'ringMid', 'ringPen', 'ringOpacity', 'flashColor', 'flashSize', 'flashTime', 'flashBright', 'pCount', 'pSize', 'pSpeed', 'pLife', 'pColor', 'ppColor', 'ppLife', 'ppCount', 'ppSize', 'ppDrift', 'ppDrag', 'rpColor', 'rpCount', 'rpSize', 'rpLife', 'rpHalo', 'rpHaloOp', 'rpFlicker', 'rpFlickerAmt', 'pf1Time', 'pf2Time', 'pf3Time', 'pf3Color', 'scaleOn', 'scaleRef', 'scaleMin', 'radSmallSize', 'radMidMul', 'radBigMul']; return k.filter(x => VWX().shield[x] === undefined).join() || true; });
+    t('the shield data has every key the sphere, flashes and particles read', () => { const k = ['color', 'opacity', 'pulse', 'pulseTime', 'strong', 'hitDrop', 'recover', 'wave', 'waveTime', 'ringNone', 'ringFull', 'ringMid', 'ringPen', 'ringOpacity', 'flashColor', 'flashSize', 'flashTime', 'flashBright', 'pCount', 'pSize', 'pSpeed', 'pLife', 'pColor', 'ppColor', 'ppLife', 'ppCount', 'ppSize', 'ppDrift', 'ppDrag', 'rpColor', 'rpCount', 'rpSize', 'rpLife', 'rpHalo', 'rpHaloOp', 'rpFlicker', 'rpFlickerAmt', 'pf1Time', 'pf2Time', 'pf3Time', 'pf3Color', 'scaleOn', 'scaleRef', 'scaleMin', 'radius']; return k.filter(x => VWX().shield[x] === undefined).join() || true; });
 
     g('11 Rays through the hull and sphere');
     const box = (cx, cy, cz, hx, hy, hz) => ({ c: { x: cx, y: cy, z: cz }, h: { x: hx, y: hy, z: hz } });
@@ -1665,23 +1961,57 @@
     });
     t('flight fraction: 0 at the shot, 1 at the arrival, beyond 1 afterwards; a zero flight is already there', () => (FX().flightFraction(2, 2, 4) === 0 && FX().flightFraction(4, 2, 4) === 1 && FX().flightFraction(5, 2, 4) === 1.5 && FX().flightFraction(2, 2, 2) === 1) || 'bad');
 
-    g('11 Weapon looks and the event to effect mapping');
-    t('every weapon type has a look: Small Cannon = reference "Cannon 1" (core #e4f0ff, halo #4d9dff, haloSize 3), Medium Cannon = "Cannon 2" (core #ffffff, halo #94ff30, haloSize 4); both power 2.3', () => { const w = VWX().weaponFx; return (Object.values(DATA().weapons).every(x => w[x.look]) && w.small_cannon.core === '#e4f0ff' && w.small_cannon.halo === '#4d9dff' && w.small_cannon.haloSize === 3 && w.medium_cannon.core === '#ffffff' && w.medium_cannon.halo === '#94ff30' && w.medium_cannon.haloSize === 4 && w.small_cannon.power === 2.3 && w.medium_cannon.power === 2.3) || 'bad'; });
-    t('the looks carry no simulation values (speed, cooldown, hit chance, range, the reference miss logic)', () => Object.values(VWX().weaponFx).every(w => ['v', 'cd', 'volley', 'band', 'hit', 'missRays', 'missSpread', 'vMin', 'vMax'].every(k => w[k] === undefined)));
-    t('every look has every number the effects read', () => {
-      const need = ['coreRadius', 'coreLen', 'haloSize', 'haloOffset', 'haloOpacity', 'muzzle', 'ribTail', 'ribWidth', 'ribTaper', 'ribOpacity', 'ribCurve', 'ribL', 'ribFade', 'contactCount', 'contactSize', 'contactForce', 'contactSpread', 'contactLift', 'contactDrag', 'contactLife', 'contactFlash',
-        'b1Count', 'b1Spread', 'b1Speed', 'b1Life', 'b1Size', 'b1Bright', 'b2Count', 'b2Spread', 'b2Speed', 'b2Life', 'b2Size', 'b2Bright', 'exitFlash', 'heatSize', 'core', 'halo', 'tint', 'b2', 'heat', 'lnSmokeCount', 'lnSmokeSpread', 'lnSmokeSize', 'lnSmokeFade', 'lnSmokeOpacity', 'lnSmokeDist',
-        'lnSmokeSpeed', 'lnSmokeGrow', 'lnSmokeColor', 'lnSmokeColor2', 'lnSmokeColRand', 'lnFlash', 'lnFlashColor', 'lnFlashSize', 'lnFlashTime', 'lnFlashCurve', 'lnFlashOffset', 'lnFlashDisc', 'plLight', 'plRadius', 'plColor', 'plFlicker', 'plFlickerRate', 'power', 'vRef', 'contactColor', 'contactColRand', 'ctFlash'];
-      return Object.entries(VWX().weaponFx).map(([n, w]) => need.filter(k => w[k] === undefined).map(k => n + '.' + k)).flat().join() || true;
-    });
-    t('the two looks differ: Cannon 2 has the bigger halo and the green halo colour; both use the same body', () => { const a = VWX().weaponFx.small_cannon, b = VWX().weaponFx.medium_cannon; return b.haloSize > a.haloSize && b.halo !== a.halo && b.coreRadius === a.coreRadius; });
+    g('Missed shots: the miss ray, and K per weapon');
+    {
+      const axis = { x: 1, y: 0, z: 0 }, pick = o => FX().pickMissRay(Object.assign({ axis, rays: 20, spreadDeg: 10, blocked: () => false, score: () => 0, rand: () => 0.37 }, o));
+      t('the ray crossing the most objects is flown', () => { const r = pick({ score: d => (d.z > 0 ? 1 : 0) + (d.y > 0 ? 2 : 0) }); return (r.count === 3 && r.dir.y > 0 && r.dir.z > 0) || JSON.stringify(r); });
+      t('a blocked ray is never flown, however much it crosses', () => { const r = pick({ blocked: d => d.y > 0, score: d => (d.y > 0 ? 9 : 1) }); return (r.count === 1 && r.dir.y <= 0) || JSON.stringify(r); });
+      t('no ray when every ray is blocked, or miss rays is 0', () => (pick({ blocked: () => true }) === null && pick({ rays: 0 }) === null) || 'a ray');
+      t('every ray stays inside the cone', () => { let low = 1; pick({ score: d => { low = Math.min(low, d.x); return 0; } }); return low >= Math.cos(10 * Math.PI / 180) - 1e-9 || low; });
+      const target = { pos: { x: 100, y: 0, z: 0 }, yaw: 0, cy: 0, boxes: [{ c: { x: 0, y: 0, z: 0 }, h: { x: 5, y: 5, z: 5 } }], shieldR: 0 };
+      const touches = (z, extra, L) => { const l = Math.hypot(100, z); return FX().touchesTarget({ x: 0, y: 0, z: 0 }, { x: 100 / l, y: 0, z: z / l }, L || 200, Object.assign({}, target, extra)); };
+      t('a ray touches the target through its hull, or through its shield while the shield is up', () => (touches(0) && !touches(10) && touches(10, { shieldR: 15 }) && !touches(30, { shieldR: 15 })) || 'bad');
+      t('a ray that ends before the target does not touch it', () => !touches(0, { shieldR: 15 }, 50));
+      t('every shipped weapon has miss settings, and a look carries its projectile\u2019s K', () => Object.keys(STS.balance.defaults.sections.combat.weapons).map(id => DATA().weapons[id]).every(w => { const l = FX().weaponLook(w.id, { kOverride: 4, kMax: 2 }); return w.missRays >= 0 && w.missSpread > 0 && l.kOverride === 4 && l.kMax === 2; }));
+      t('the K override and K max of a weapon act on both scales', () => [false, true].every(p => FX().kappa(1000, p, 0, { auto: false, fixed: 7 }) === 7 && FX().kappa(1000, p, 1.5) === 1.5));
+      t('a balance file sets them per weapon; rays must be a whole number; a file with looks is refused', () => {
+        const file = (weapons, weaponFx) => ({ format: 'sts-balance', version: 1, name: 'x', sections: Object.assign({ combat: { weapons } }, weaponFx ? { projectiles: { view: { weaponFx } } } : {}) });
+        const d = STS.balance.build(file({ c1_cannon: { missRays: 30, missSpread: 4.5 } }, null)).weapons;
+        return (d.c1_cannon.missRays === 30 && d.c1_cannon.missSpread === 4.5 && !STS.balance.validate(file({ c1_cannon: { missRays: 1.5 } })).ok && !STS.balance.validate(file({}, { small_cannon: { missRays: 0 } })).ok) || 'bad';
+      });
+    }
+
+    g('11 Weapon keys and the event to effect mapping');
     t('weaponKey: known types map to themselves, anything else to the small cannon look', () => FX().weaponKey('medium_cannon') === 'medium_cannon' && FX().weaponKey('small_cannon') === 'small_cannon' && FX().weaponKey('nothing') === 'small_cannon');
     const evOf = (type, o) => Object.assign({ type, tick: 1, time: 0.1 }, o);
+    t('each shot flies on 10 to 40% of the maximum range by default, by its own roll', () => {
+      const M = FX(); return (near(M.fadeShare(0), 0.10) === true && near(M.fadeShare(0.5), 0.25) === true && near(M.fadeShare(1), 0.40) === true) || 'bad';
+    });
+    t('a projectile sets its own fly-past shares, in either order; C3 Artillery flies on 40 to 65%', () => {
+      const M = FX(), c3 = M.weaponLook('c2_large_cannon', STS.projectiles.get('c3_artillery'));
+      return (near(M.fadeShare(0, { passMin: 80, passMax: 20 }), 0.2) === true && near(M.fadeShare(0, c3), 0.4) === true && near(M.fadeShare(1, c3), 0.65) === true) || [c3.passMin, c3.passMax].join();
+    });
+    t('a free-flying shot is at full strength up to the maximum range and fades to nothing over its share of it', () => {
+      const M = FX(), a = M.freeFlight(1000, 0.2), at = d => M.rangeFade(d, a);
+      return (a.from === 1000 && near(a.to, 1200) === true && at(0) === 1 && at(1000) === 1 && near(at(1100), 0.5) === true && at(1200) === 0 && at(2000) === 0) || JSON.stringify(a);
+    });
+    t('a shot that goes through its target beyond the maximum range starts to fade there', () => {
+      const a = FX().freeFlight(1000, 0.3, 1200), b = FX().freeFlight(1000, 0.3, 400);
+      return (a.from === 1200 && near(a.to, 1500) === true && b.from === 1000) || JSON.stringify([a, b]);
+    });
+    t('shield breathing keeps its peaks and stays near the average for more of the time than a sine', () => {
+      const M = FX(), near0 = f => Array.from({ length: 360 }, (_, i) => Math.abs(f(i * Math.PI / 180))).filter(v => v < 0.5).length;
+      return (near(M.shieldBreath(Math.PI / 2), 1) === true && near(M.shieldBreath(-Math.PI / 2), -1) === true && near0(M.shieldBreath) > 1.5 * near0(Math.sin)) || 'bad';
+    });
+    t('a seeded hull has its own shape at the same size; the standard model is unchanged', () => {
+      const SM = STS.shipModel, std = SM.shipSpec('bastion'), a = SM.seededSpec('bastion', 1), b = SM.seededSpec('bastion', 2), again = SM.seededSpec('bastion', 1), j = x => JSON.stringify(x.boxes);
+      return (j(a) !== j(b) && j(a) === j(again) && a.diameter === std.diameter && SM.shipSpec('bastion') === std) || 'bad';
+    });
     t('ShotFired becomes a shot; a huge miss is marked wide', () => { const a = FX().effectFor(evOf('ShotFired', { projectileId: 'pr1', weaponType: 'medium_cannon', hit: true, hugeMiss: false })), b = FX().effectFor(evOf('ShotFired', { projectileId: 'pr2', weaponType: 'small_cannon', hit: false, hugeMiss: true })); return (a.kind === 'shot' && a.weapon === 'medium_cannon' && a.hit && !a.wide && b.wide && !b.hit) || JSON.stringify([a, b]); });
     t('ShieldHit: deflected = absorb, penetrated = pen, bypass = none (nothing on the sphere)', () => ['deflected:absorb', 'penetrated:pen', 'bypass:none'].every(x => { const [res, mode] = x.split(':'); const f = FX().effectFor(evOf('ShieldHit', { projectileId: 'pr1', targetId: 'p2-b', weaponType: 'small_cannon', result: res, integrity: 10, max: 30, depleted: false })); return f.kind === 'shield' && f.mode === mode && f.result === res; }));
-    t('ComponentHit: entry and exit fx for hull and reactor; an outcome of null marks a craft that is already burning (visual only)', () => { const a = FX().effectFor(evOf('ComponentHit', { projectileId: 'pr1', targetId: 'p2-b', component: 'hull', outcome: 'damaged' })), b = FX().effectFor(evOf('ComponentHit', { projectileId: 'pr1', targetId: 'p2-b', component: 'reactor', outcome: null })); return (a.entry && a.exit && !a.visualOnly && a.component === 'hull' && b.visualOnly && b.component === 'reactor') || JSON.stringify([a, b]); });
-    t('the shot, shield, hull, condition and explosion events are mapped (steps 11 and 12); every other simulation event has no effect', () => {
-      const mapped = new Set(['ShotFired', 'ProjectileRedirected', 'ProjectileArrived', 'ShieldHit', 'ComponentHit', 'ConditionChanged', 'CraftExploded']);
+    t('ComponentHit: entry fx for hull and reactor, exit fx only when the shot penetrates; an outcome of null marks a craft that is already burning (visual only)', () => { const a = FX().effectFor(evOf('ComponentHit', { projectileId: 'pr1', targetId: 'p2-b', component: 'hull', outcome: 'damaged', penetrates: true })), b = FX().effectFor(evOf('ComponentHit', { projectileId: 'pr1', targetId: 'p2-b', component: 'reactor', outcome: null })); return (a.entry && a.exit && !b.exit && !a.visualOnly && a.component === 'hull' && b.visualOnly && b.component === 'reactor') || JSON.stringify([a, b]); });
+    t('the shot, shield, hull, condition, explosion, charge and hangar store events are mapped; every other simulation event has no effect', () => {
+      const mapped = new Set(['ShotFired', 'ProjectileRedirected', 'ProjectileArrived', 'ShieldHit', 'ComponentHit', 'ConditionChanged', 'CraftExploded', 'ChargeStarted', 'ChargeCancelled', 'CraftStored']);
       return Object.keys(STS.sim.events).every(n => (FX().effectFor(evOf(n, { weaponType: 'small_cannon', result: 'deflected' })) !== null) === mapped.has(n)) || Object.keys(STS.sim.events).filter(n => (FX().effectFor(evOf(n, { weaponType: 'small_cannon', result: 'deflected' })) !== null) !== mapped.has(n)).join();
     });
     t('a whole shielded 10 against 10 fight: events come in non-decreasing time (the effects rely on it), every shot arrives once, every shield and hull event has its shot', () => {
@@ -1700,12 +2030,14 @@
       return bad || (fired.size > 20 && seen.shield > 5 && seen.comp > 0 && seen.modes.has('absorb') ? true : 'too little happened: ' + JSON.stringify({ shots: fired.size, shield: seen.shield, comp: seen.comp, modes: [...seen.modes] }));
     });
 
-    // ---------------------------------------------------------------- step 12: destruction (pure part)
+    // ---------------------------------------------------------------- Destruction (pure part)
     g('12 Reactor Bloom clock');
-    const BL = () => DATA().view.bloom, DS = () => DATA().view.destruction, rngOf = seed => { let x = seed; return () => { x = (x * 16807) % 2147483647; return x / 2147483647; }; };
-    t('the bloom phases in the data (15 + 11 + 4) add up to rules.reactorBloom.fuse (30) and bloomPhases leaves them unscaled', () => { const b = BL(), P = FX().bloomPhases(DATA().rules.reactorBloom.fuse); return (near(b.bloomTime + b.consumeTime + b.chargeTime, DATA().rules.reactorBloom.fuse) === true && P.bloom === 15 && P.consume === 11 && near(P.charge, 4) === true && near(P.total, 30) === true) || JSON.stringify(P); });
-    t('a different fuse scales the three phases together and they still add up to it', () => { const P = FX().bloomPhases(60); return (near(P.bloom + P.consume + P.charge, 60) === true && near(P.bloom / P.consume, 15 / 11) === true) || JSON.stringify(P); });
-    const P0 = () => FX().bloomPhases(30), bs = (t, Rb) => FX().bloomState(t, P0(), BL(), Rb || 2.9, (Rb || 2.9) / DS().refShip);
+    const BL = () => DATA().view.bloom, B0 = () => Object.assign({}, BL(), { bloomTime: 15, consumeTime: 11, chargeTime: 4 }), DS = () => DATA().view.destruction, rngOf = seed => { let x = seed; return () => { x = (x * 16807) % 2147483647; return x / 2147483647; }; };
+    t('the bloom phase times of the balance are the real timing: consumed after bloomTime, exploding after all three', () => { const b = BL(), R = DATA().rules.reactorBloom, P = FX().bloomPhases(R.fuse, b, R.active); return (R.active === b.bloomTime && near(P.bloom, b.bloomTime) === true && near(P.consume, b.consumeTime) === true && near(P.charge, b.chargeTime) === true && near(P.total, b.bloomTime + b.consumeTime + b.chargeTime) === true) || JSON.stringify([R, P]); });
+    t('a balance file that changes a bloom time changes the simulation rule', () => { const f = { format: 'sts-balance', version: 1, sections: { effects: { view: { bloom: { bloomTime: 7, consumeTime: 3, chargeTime: 2 } } } } }; const R = STS.balance.build(f).rules.reactorBloom; return (R.active === 7 && R.fuse === 12) || JSON.stringify(R); });
+    t('an older balance file with the removed bloom rule still loads, and the phase times decide', () => { const f = { format: 'sts-balance', version: 1, sections: { combat: { rules: { reactorBloom: { fuse: 30, active: 15 } } } } }; const v = STS.balance.validate(f); return (v.ok && STS.balance.build(f).rules.reactorBloom.fuse === DATA().rules.reactorBloom.fuse) || JSON.stringify(v); });
+    t('a different fuse scales the three phases together and they still add up to it', () => { const P = FX().bloomPhases(60, B0()); return (near(P.bloom + P.consume + P.charge, 60) === true && near(P.bloom / P.consume, 15 / 11) === true) || JSON.stringify(P); });
+    const P0 = () => FX().bloomPhases(30, B0(), 15), bs = (t, Rb) => FX().bloomState(t, P0(), BL(), Rb || 2.9, (Rb || 2.9) / DS().refShip);
     t('at the start the intensity is 0.2 and nothing is consumed; at 15 s it is full and consumption begins', () => { const a = bs(0), b = bs(15), c = bs(15.0001); return (near(a.L, 0.2) === true && a.C === 0 && a.hull === 1 && a.ballA === 0 && near(b.L, 1) === true && b.C === 0 && c.C > 0) || JSON.stringify([a, b, c]); });
     t('the hull is gone when the consumption is done (26 s) and the ball holds and grows for the 4 s charge; the fuse ends it', () => { const a = bs(26), b = bs(30), c = bs(31), d = bs(21); return (near(a.hull, 0) === true && a.C === 1 && b.hold > a.hold && b.ballR > a.ballR && b.exploding && !a.exploding && c.hold === b.hold && d.hull > 0 && d.hull < 1) || JSON.stringify([a, b, c, d]); });
     t('the intensity and the ball only grow before the explosion', () => { let L = 0, R = 0; for (let t = 0; t <= 30; t += 0.1) { const s = bs(t); if (s.L < L - 1e-9 || s.ballR < R - 1e-9) return 'went down at ' + t; L = s.L; R = s.ballR; } return true; });
@@ -1741,11 +2073,11 @@
       return true;
     });
     t('bloomPhases with the simulation\'s active time: the craft is consumed at `active` (15 s) and the consumption and charge share the rest (11 + 4), summing to the fuse; another active time still sums to the fuse', () => {
-      const RB = DATA().rules.reactorBloom, P = FX().bloomPhases(RB.fuse, BL(), RB.active), Q = FX().bloomPhases(20, BL(), 12);
+      const P = FX().bloomPhases(30, B0(), 15), Q = FX().bloomPhases(20, B0(), 12);
       return (near(P.bloom, 15) === true && near(P.consume, 11) === true && near(P.charge, 4) === true && near(P.total, 30) === true && near(Q.bloom, 12) === true && near(Q.bloom + Q.consume + Q.charge, 20) === true && near(Q.consume / Q.charge, 11 / 4) === true) || JSON.stringify([P, Q]);
     });
     t('the ball does not form before the craft is consumed: bloomState at the end of the active phase has C = 0, no ball and a whole hull', () => {
-      const RB = DATA().rules.reactorBloom, P = FX().bloomPhases(RB.fuse, BL(), RB.active), a = FX().bloomState(P.bloom, P, BL(), 2.9, 1), b = FX().bloomState(P.bloom + 3, P, BL(), 2.9, 1);
+      const P = FX().bloomPhases(30, B0(), 15), a = FX().bloomState(P.bloom, P, BL(), 2.9, 1), b = FX().bloomState(P.bloom + 3, P, BL(), 2.9, 1);
       return (a.C === 0 && a.ballA === 0 && a.hull === 1 && b.C > 0 && b.ballA > 0 && b.hull < 1) || JSON.stringify([a, b]);
     });
     t('the lens grows fast (ease out) from 0.12 R to its final radius; a bloom main sphere ends at 1.5 x the ball radius', () => { const c = { main: true, radius: 1.5 }; return (near(FX().lensRadius(0, 10, c, 0, BL()), 1.2) === true && near(FX().lensRadius(1, 10, c, 0, BL()), 15) === true && FX().lensRadius(0.3, 10, c, 0, BL()) > 0.3 * 15 && near(FX().lensRadius(1, 10, c, 24, BL()), 36) === true) || 'bad'; });
@@ -1781,52 +2113,53 @@
       return (explSeen > 5 && bloomSeen > 0 && consumedSeen >= bloomSeen) || JSON.stringify({ explSeen, bloomSeen, removedSeen, consumedSeen });
     });
     t('the destruction data has every key the effects read', () => {
-      const need = { destruction: ['size', 'light', 'kappaFloor', 'lens', 'rings', 'wreck', 'flyers', 'zoneRings', 'refShip', 'refRadius', 'hullSmoke', 'maxDecals', 'maxHoles', 'zoneRays', 'holeGlow'], bloom: ['color', 'start', 'bloomTime', 'consumeTime', 'chargeTime', 'glowBright', 'flicker', 'light', 'hullGone', 'ballSize', 'ballGrow', 'haloBright', 'inRate', 'blastRadius', 'lensRadius', 'lensTime', 'ringRadius', 'blastTime', 'fadeTime', 'disFade', 'disEdge', 'disCells', 'disPieces', 'disDust', 'disSpeed', 'disGlow', 'disGlowShare', 'disDustColRand'] };
+      const need = { destruction: ['size', 'light', 'kappaFloor', 'lens', 'rings', 'wreck', 'flyers', 'zoneRings', 'refShip', 'refRadius', 'maxDecals', 'maxHoles', 'zoneRays', 'holeGlow'], bloom: ['color', 'start', 'bloomTime', 'consumeTime', 'chargeTime', 'glowBright', 'flicker', 'light', 'hullGone', 'ballSize', 'ballGrow', 'haloBright', 'inRate', 'blastRadius', 'lensRadius', 'lensTime', 'ringRadius', 'blastTime', 'fadeTime', 'disFade', 'disEdge', 'disCells', 'disPieces', 'disDust', 'disSpeed', 'disGlow', 'disGlowShare', 'disDustColRand'] };
       const miss = []; for (const [k, keys] of Object.entries(need)) for (const x of keys) if (DATA().view[k][x] === undefined) miss.push(k + '.' + x);
       return (miss.length === 0 && DS().lens.length === 3 && DS().rings.length === 2) || miss.join();
     });
 
     g('Demo (Launch Demo)');
-    const DM = () => STS.demo, demoB = seed => DM().createBattle(seed);
-    t('the demo map is 2000 x 2000, follows the map format, and is not offered in the match configuration', () => { const m = DATA().maps.demo; return (m.width === 2000 && m.height === 2000 && MD.validateMap(m).ok && DATA().maps.byId[m.id] === m && !DATA().maps.list.includes(m)) || JSON.stringify(MD.validateMap(m)); });
-    t('the same seed gives the same demo start; another seed gives another one', () => JSON.stringify(demoB(5)) === JSON.stringify(demoB(5)) && JSON.stringify(demoB(5)) !== JSON.stringify(demoB(6)));
-    t('a demo battle is marked as one and names the demo map, two AI players and a 2000 x 2000 field', () => { const b = demoB(1); return (b.demo === true && b.mapId === 'demo_arena' && b.width === 2000 && b.height === 2000 && Math.abs(b.diagonal - Math.hypot(2000, 2000)) < 1e-9 && b.players.length === 2 && b.players.every(p => p.kind === 'ai')) || JSON.stringify(b.players); });
-    t('over 60 seeds: 4 to 7 craft a side, ids unique, each side within the budget, every loadout legal (a weapon, at most one shield, slots kept)', () => {
-      for (let seed = 1; seed <= 60; seed++) {
-        const b = demoB(seed), ids = new Set();
-        for (const team of [0, 1]) {
-          const cs = b.crafts.filter(c => c.team === team), cost = cs.reduce((a, c) => a + R().validateCraft(c).cost, 0);
-          if (cs.length < 4 || cs.length > 7) return 'seed ' + seed + ': ' + cs.length + ' craft';
-          if (cost > DATA().rules.budget) return 'seed ' + seed + ' over budget ' + cost;
-          for (const c of cs) {
-            const v = R().validateCraft(c); if (!v.ok) return 'seed ' + seed + ' ' + c.id + ' illegal: ' + JSON.stringify(v.errors || v);
-            if (!c.equipment.some(e => DATA().equipment[e].type === 'weapon')) return 'seed ' + seed + ' ' + c.id + ' has no weapon';
-            if (c.equipment.filter(e => DATA().equipment[e].type === 'shield').length > 1) return 'two shields';
-            if (ids.has(c.id)) return 'duplicate id'; ids.add(c.id);
-          }
-        }
-      }
-      return true;
+    const demoB = () => STS.demo.createBattle();
+    t('the demo is the scenario of data/demo-scenario.js: every craft of it on its map, marked as a demo, with nothing to go back to', () => { const b = demoB();
+      return (b.demo === true && !b.back && b.map.id === 'scenario:' + STS.demoScenario.map.name && b.width === STS.demoScenario.map.width && b.height === STS.demoScenario.map.height
+        && b.crafts.length === STS.demoScenario.ships.length) || JSON.stringify([b.mapId, b.crafts.length]); });
+    t('the Constructor\'s copy of the demo is a scenario of its own: another name, the same battle, and editing it leaves the demo as it was', () => {
+      const before = JSON.stringify(STS.demoScenario), r = STS.demo.copyScenario();
+      if (!r.ok) return r.error;
+      const same = JSON.stringify(STS.scenario.toBattle(r.doc).battle.crafts) === JSON.stringify(demoB().crafts), renamed = r.doc.name !== STS.demoScenario.name;
+      r.doc.ships[0].equipment.length = 0; r.doc.ships[0].config.role = 'x'; r.doc.ships.length = 1; r.doc.map.items.length = 0; r.doc.map.zones[0].x = 0;
+      return (same && renamed && JSON.stringify(STS.demoScenario) === before && STS.demo.copyScenario().doc.ships.length > 1) || JSON.stringify([same, renamed]); });
+    t('every launch is a new battle object with the same start', () => demoB() !== demoB() && JSON.stringify(demoB()) === JSON.stringify(demoB()));
+    t('a demo world starts and runs for 5 minutes of simulated time without trouble', () => {
+      const w = SIM.createWorld(demoB(), 3, { autonomy: true }); for (let i = 0; i < 3000; i++) { SIM.step(w); w.events.drain(); }
+      return w.crafts.every(c => c.x >= -1 && c.x <= 4001 && c.y >= -1 && c.y <= 3001) || 'a craft left the map';
     });
-    t('over 60 seeds: every craft lies completely inside its own strip (400 wide, left for team 0, right for team 1), none overlaps a team mate, all face the enemy', () => {
-      for (let seed = 1; seed <= 60; seed++) {
-        const b = demoB(seed), zones = MD.deploymentZones(DATA().maps.demo);
-        for (const team of [0, 1]) {
-          const pl = b.crafts.filter(c => c.team === team).map(c => ({ id: c.id, hull: c.hull, x: c.x, y: c.y, heading: c.heading })), v = DP.validatePlacements(zones[team], pl);
-          if (!v.ok) return 'seed ' + seed + ' team ' + team + ': ' + v.errors.map(e => e.text).join(' ');
-          if (pl.some(p => Math.cos(p.heading) * (team ? -1 : 1) <= 0)) return 'seed ' + seed + ': a craft faces away';
-        }
-      }
-      return true;
-    });
-    t('positions and loadouts are random: over 20 seeds both demo hulls and both demo parts appear, and positions differ between seeds', () => {
-      const hulls = new Set(), eq = new Set(), pos = new Set(); for (let seed = 1; seed <= 20; seed++) for (const c of demoB(seed).crafts) { hulls.add(c.hull); c.equipment.forEach(e => eq.add(e)); pos.add(c.x + ',' + c.y); }
-      return (hulls.size === 2 && eq.has('c1_cannon') && eq.has('c1_shield') && pos.size > 100) || [...hulls, ...eq].join() + ' ' + pos.size;
-    });
-    t('a demo world starts and runs for 5 minutes of simulated time without trouble (craft stay on the 2000 x 2000 map)', () => {
-      const w = SIM.createWorld(demoB(3), 3, { autonomy: true }); for (let i = 0; i < 3000; i++) { SIM.step(w); w.events.drain(); }
-      return w.crafts.every(c => c.x >= -1 && c.x <= 2001 && c.y >= -1 && c.y <= 2001) || 'a craft left the map';
-    });
+
+    g('Weapon groups');
+    const GEAR = ['c1_medium_cannon', 'c1_battery', 'c1_medium_cannon', 'c1_cannon'];
+    const grouped = groups => { const doc = JSON.parse(JSON.stringify(STS.demoScenario));
+      delete doc.ships[0].weaponGroups;
+      Object.assign(doc.ships[0], { equipment: GEAR.slice() }, groups ? { weaponGroups: groups } : {}); return doc; };
+    const groupShape = c => STS.mind.groupsOf(c).map(x => x.id + ':' + x.devices.length).join();
+    const worldOf = groups => SIM.createWorld(STS.scenario.toBattle(grouped(groups)).battle, 1, { autonomy: false });
+    t('without groups every weapon is its own group, numbered in equipment order', () =>
+      R().weaponGroups(GEAR).join() === '1,0,2,3' && groupShape(worldOf().crafts[0]) === 'G1:1,G2:1,G3:1');
+    t('a weapon keeps its number; one without takes the lowest free one', () =>
+      R().weaponGroups(GEAR, [2, 0, 2, 0]).join() === '2,0,2,1' || R().weaponGroups(GEAR, [2, 0, 2, 0]).join());
+    t('a scenario file keeps the groups, and weapons that share a number form one group in the battle', () => {
+      const read = STS.blueprint.parse(JSON.stringify(grouped([2, 0, 2, 5])));
+      return (read.ok && read.doc.ships[0].weaponGroups.join() === '2,0,2,5' && groupShape(worldOf([2, 0, 2, 5]).crafts[0]) === 'G2:2,G5:1') || JSON.stringify(read.error); });
+    t('a scenario with a group list that does not fit its equipment is refused', () => !STS.blueprint.parse(JSON.stringify(grouped([1, 1]))).ok);
+    t('one attack task of a shared group orders all its weapons at the same target', () => {
+      const w = worldOf([1, 0, 1, 2]), c = w.crafts[0], foe = w.crafts.find(o => o.team !== c.team);
+      STS.mind.initCraft(w, c);
+      STS.mind.placeTask(w, c, { id: 'attack', deadline: 30, action: { type: 'attackTarget' } }, 'weaponGroup:G1', { kind: 'attack', groupId: 'G1', targetId: foe.id });
+      const got = c.actions.map(a => a.slot.split(':')[1] + '>' + a.params.targetId).join();
+      return got === c.weapons[0].id + '>' + foe.id + ',' + c.weapons[1].id + '>' + foe.id || got; });
+    t('the command table has one row for a shared group and orders each of its weapons', () => {
+      const w = worldOf([1, 0, 1, 2]), c = w.crafts[0], foe = w.crafts.find(o => o.team !== c.team);
+      const menu = SIM.targetMenu(w, c.id, foe.id, true), r = SIM.chooseTarget(w, c.id, foe.id, 'group:G1', 'shoot', null, true);
+      return (menu.rows.length === 4 && menu.rows[2].slot === 'group:G1' && r.ok && c.actions.length === 2) || JSON.stringify([menu.rows, r, c.actions.length]); });
 
     g('13 Environments (visibility modifiers)');
     {
@@ -1846,23 +2179,26 @@
       const BL = STS.balance, fresh = () => JSON.parse(JSON.stringify(BL.defaults));
       const bad = (f, part) => { const v = BL.validate(f); return !v.ok && v.errors.some(e => e.includes(part)) || JSON.stringify(v.errors); };
       t('the built-in balance exports in three sections and validates with nothing changed', () => { const f = BL.defaults, v = BL.validate(f); return (v.ok && v.changed === 0 && Object.keys(f.sections).join() === 'combat,effects,projectiles') || JSON.stringify(v); });
-      t('the file holds hulls, weapons, shields, rules, the K exponents, the shot speed and the weapon looks, and not the 3D models or equipment', () => { const c = BL.defaults.sections; return (c.combat.weapons.c1_cannon.impact === 25 && c.combat.hulls.firefly.integrity === 100 && c.combat.shields.c1_shield.strength === 40 && c.combat.rules.shield.base === 10 && c.effects.view.kappa.power === 0.7 && c.projectiles.rules.projectile.speedFrac === 0.1 && c.projectiles.view.weaponFx.small_cannon.halo === '#4d9dff' && !c.combat.hulls.firefly.model && !c.combat.equipment && !c.combat.rules.projectile) || 'bad'; });
+      t('the file holds hulls, weapons, shields, rules, the K exponents, the shot speed, and not the 3D models or equipment', () => { const c = BL.defaults.sections; return (c.combat.weapons.c1_cannon.impact === 25 && c.combat.hulls.firefly.integrity === 100 && c.combat.shields.c1_shield.integrity === 120 && c.combat.rules.shield.safeFraction === 0.7 && c.effects.view.kappa.power === 0.7 && c.projectiles.rules.projectile.minFlight === 0.6 && !c.projectiles.view && !c.combat.hulls.firefly.model && !c.combat.equipment && !c.combat.rules.projectile) || 'bad'; });
+      t('every hull has size and cuboid settings; out-of-range or fractional values are refused', () => { const ok = Object.values(BL.defaults.sections.combat.hulls).every(q => q.modelScale > 0 && q.cuboids >= 1); const bad = [['modelScale', 0], ['modelScale', 5], ['cuboids', 0], ['cuboids', 81], ['cuboids', 7.5]].every(([k, v]) => { const f = fresh(); f.sections.combat.hulls.firefly[k] = v; return !BL.validate(f).ok; }); return ok && bad; });
       t('the file is plain JSON: it survives a round trip through text unchanged', () => { const a = JSON.stringify(BL.defaults); return a === JSON.stringify(JSON.parse(a)) && BL.validate(JSON.parse(a)).ok; });
       t('a file saved while there was a shield limit still loads; the limit is ignored', () => { const f = { format: 'sts-balance', version: 1, sections: { combat: { rules: { maxShieldsPerCraft: 2 } } } }, v = BL.validate(f); return (v.ok && v.changed === 0 && !('maxShieldsPerCraft' in BL.build(f).rules)) || v.errors.join(); });
+      t('a file saved with shield strength and the old penetration settings still loads; they are ignored', () => { const f = { format: 'sts-balance', version: 1, sections: { combat: { shields: { c2_shield: { strength: 90 } }, rules: { shield: { base: 10, degradation: [0, 30, 60, 90], minPercent: 5 } } } } }, v = BL.validate(f), d = v.ok && BL.build(f); return (v.ok && v.changed === 0 && !('strength' in d.shields.c2_shield) && !('base' in d.rules.shield)) || v.errors.join(); });
       t('a partial file is fine: only the given values change, equipment follows weapons and shields, maps stay, the result is frozen', () => {
-        const f = { format: 'sts-balance', version: 1, name: 'Lite', sections: { combat: { weapons: { c1_cannon: { impact: 150 } }, shields: { c1_shield: { strength: 90 } } }, projectiles: { view: { weaponFx: { small_cannon: { halo: '#ff0000' } } } } } };
-        const v = BL.validate(f), d = BL.build(f); return (v.ok && v.changed === 3 && d.weapons.c1_cannon.impact === 150 && d.equipment.c1_cannon.impact === 150 && d.equipment.c1_shield.strength === 90 && d.weapons.c1_medium_cannon.impact === DATA().weapons.c1_medium_cannon.impact && d.view.weaponFx.small_cannon.halo === '#ff0000' && d.view.weaponFx.medium_cannon.halo === '#94ff30' && !!d.maps && Object.isFrozen(d.weapons.c1_cannon)) || JSON.stringify(v);
+        const f = { format: 'sts-balance', version: 1, name: 'Lite', sections: { combat: { weapons: { c1_cannon: { impact: 150 } }, shields: { c1_shield: { integrity: 90 } } } } };
+        const v = BL.validate(f), d = BL.build(f); return (v.ok && v.changed === 2 && d.weapons.c1_cannon.impact === 150 && d.equipment.c1_cannon.impact === 150 && d.equipment.c1_shield.integrity === 90 && d.weapons.c1_medium_cannon.impact === DATA().weapons.c1_medium_cannon.impact && !!d.maps && Object.isFrozen(d.weapons.c1_cannon)) || JSON.stringify(v);
       });
       t('building never touches the running data', () => { const before = DATA().weapons.c1_cannon.impact, f = fresh(); f.sections.combat.weapons.c1_cannon.impact = 999; BL.build(f); return DATA().weapons.c1_cannon.impact === before; });
       t('a wrong format, version or section is refused', () => { const a = fresh(); a.format = 'x'; const b = fresh(); b.version = 2; const c = fresh(); c.sections.balance = {}; return (bad(a, 'format') === true && bad(b, 'version') === true && bad(c, 'unknown section') === true) || 'bad'; });
       t('an unknown key (typo) is refused with its path', () => { const f = fresh(); f.sections.combat.weapons.c1_cannon.imapct = 1; return bad(f, 'combat.weapons.c1_cannon.imapct: unknown setting'); });
-      t('wrong types are refused: text for a number, a number for a colour, a list of another length', () => { const a = fresh(); a.sections.effects.view.kappa.power = 'high'; const b = fresh(); b.sections.projectiles.view.weaponFx.small_cannon.halo = 5; const c = fresh(); c.sections.combat.rules.sim.timeScales = [1, 2]; return (bad(a, 'kappa.power') === true && bad(b, 'halo') === true && bad(c, 'timeScales') === true) || 'bad'; });
-      t('a colour must be #rrggbb', () => { const f = fresh(); f.sections.projectiles.view.weaponFx.small_cannon.halo = 'blue'; return bad(f, 'expected a colour'); });
+      t('wrong types are refused: text for a number, a number for a colour, a list of another length', () => { const a = fresh(); a.sections.effects.view.kappa.power = 'high'; const b = fresh(); b.sections.effects.view.shield.color = 5; const c = fresh(); c.sections.combat.rules.sim.timeScales = [1, 2]; return (bad(a, 'kappa.power') === true && bad(b, 'shield.color') === true && bad(c, 'timeScales') === true) || 'bad'; });
+      t('a colour must be #rrggbb', () => { const f = fresh(); f.sections.effects.view.shield.color = 'blue'; return bad(f, 'expected a colour'); });
       t('NaN, infinity and a negative value where the default is not negative are refused', () => { const a = fresh(); a.sections.combat.weapons.c1_cannon.impact = -5; const b = fresh(); b.sections.combat.weapons.c1_cannon.cooldown = null; return (bad(a, 'negative') === true && bad(b, 'finite number') === true) || 'bad'; });
       t('whole numbers stay whole (slots), ids cannot change', () => { const a = fresh(); a.sections.combat.hulls.firefly.slots.exterior = 2.5; const b = fresh(); b.sections.combat.hulls.firefly.id = 'x'; return (bad(a, 'whole number') === true && bad(b, 'cannot be changed') === true) || 'bad'; });
       t('a file that is not an object is refused, and a broken file never builds', () => { const v = BL.validate([1]); let threw = false; try { BL.build({ format: 'x' }); } catch (e) { threw = true; } return (!v.ok && threw) || 'bad'; });
-      t('explosion scale: one global value and one factor per hull size class, default 1, in the balance file, and the hulls\' classes all have a factor', () => { const D = DATA().view.destruction, names = DATA().view.classes.names, f = BL.defaults.sections.effects.view.destruction; return (D.explosionScale === 1 && names.every(n => D.classScale[n] === 1) && Object.keys(D.classScale).length === names.length && Object.values(DATA().hulls).every(h => D.classScale[names[h.model.cls]] !== undefined) && f.explosionScale === 1 && f.classScale.Frigate === 1) || 'bad'; });
-      t('explosion scale can be set from a balance file but not to a negative value or an unknown class', () => { const a = fresh(), b = fresh(), c = fresh(); a.sections.effects.view.destruction.explosionScale = 2.5; a.sections.effects.view.destruction.classScale.Cruiser = 1.5; b.sections.effects.view.destruction.explosionScale = -1; c.sections.effects.view.destruction.classScale.Tiny = 1; const d = BL.build(a); return (d.view.destruction.explosionScale === 2.5 && d.view.destruction.classScale.Cruiser === 1.5 && bad(b, 'negative') === true && bad(c, 'unknown setting') === true) || 'bad'; });
+      t('explosion scaling: one global value and one per hull, none per class', () => { const H = BL.defaults.sections.combat.hulls, d = BL.defaults.sections.effects.view.destruction; return d.explosionScale === 1 && !d.classScale && Object.values(H).every(h => h.explosionScaling > 0); });
+      t('explosion scaling is checked, and an older file with class factors still loads', () => { const a = fresh(), b = fresh(); a.sections.combat.hulls.raptor.explosionScaling = -1; b.sections.effects.view.destruction.classScale = { Cruiser: 2 }; return !BL.validate(a).ok && BL.validate(b).ok && !BL.build(b).view.destruction.classScale; });
+      t('explosion scaling may go above the slider end; below its minimum is refused, and the other craft settings keep their max', () => { const a = fresh(), b = fresh(), c = fresh(); const R = BL.RANGES, hi = R.explosionScaling[1] * 3; a.sections.combat.hulls.raptor.explosionScaling = hi; b.sections.combat.hulls.raptor.explosionScaling = R.explosionScaling[0] / 2; c.sections.combat.hulls.raptor.modelScale = R.modelScale[1] + 1; return (BL.validate(a).ok && BL.build(a).hulls.raptor.explosionScaling === hi && !BL.validate(b).ok && !BL.validate(c).ok) || 'bad'; });
       t('the explosion scale does not touch the danger zones', () => { const a = fresh(); a.sections.effects.view.destruction.explosionScale = 4; const d = BL.build(a); return (d.hulls.firefly.dangerZone.small === DATA().hulls.firefly.dangerZone.small && JSON.stringify(d.rules.dangerZones) === JSON.stringify(DATA().rules.dangerZones)) || 'bad'; });
       t('a changed balance really reaches the rules: a stronger shot changes the hit damage maths input', () => { const f = fresh(); f.sections.combat.weapons.c1_cannon.impact = 50; const d = BL.build(f); return d.weapons.c1_cannon.impact === 2 * DATA().weapons.c1_cannon.impact || 'bad'; });
     }
@@ -1887,9 +2223,9 @@
         const j = s => JSON.stringify(AI.buildFleet(s, 1000, { mapId: 'open_space' }));
         return (j(5) === j(5) && new Set(seeds.slice(0, 20).map(j)).size >= 15) || 'not seeded';
       });
-      t('both hulls appear in AI fleets, and fleets differ in size', () => {
+      t('every hull a 1000-point fleet can arm appears in AI fleets, and fleets differ in size', () => {
         const fs = seeds.map(s => AI.buildFleet(s, 1000)); const hulls = new Set(fs.flatMap(f => f.map(c => c.hull))), sizes = new Set(fs.map(f => f.length));
-        return (hulls.size === Object.keys(DATA().hulls).length && sizes.size >= 3) || JSON.stringify([...hulls, ...sizes]);
+        return (hulls.size === Object.values(DATA().hulls).filter(h => h.cost < 1000).length && sizes.size >= 3) || JSON.stringify([...hulls, ...sizes]);
       });
       t('configs are separate objects (changing one craft never changes another or the default)', () => { const f = AI.buildFleet(8, 1000); f[0].config.role = 'x'; return (f.length < 2 || f[1].config.role !== 'x') && STS.fleet.defaultConfig().role === 'scout'; });
       const fleets = seeds.map(s => ({ s, open: AI.buildFleet(s, 1000, { mapId: 'open_space' }), rocks: AI.buildFleet(s, 1000, { mapId: 'asteroid_field' }) }));
@@ -1961,7 +2297,7 @@
         return (res.reason === 'timeout' && res.winner === null && res.ticks === 300 && res.time === 30 && RN.DEFAULT_MAX_SECONDS === 1500) || JSON.stringify([res.reason, res.ticks]);
       });
       t('a fight that cannot end ends in a timeout, not a hang (a craft that never moves and never shoots against one that does neither)', () => {
-        const A = FFa, B = FFa;   // craft do nothing until plan step S30
+        const A = FFa, B = FFa;   // fixed fleets
         const res = RN.runBattle(bat({ rosters: [A, B] }), 2, { maxSeconds: 120 }); return res.reason === 'timeout' && res.ticks === 1200;
       });
       t('running battles never touches Math.random or Date (the AI, the placement and the runner are seeded)', () => {
@@ -1989,7 +2325,7 @@
         return (f.size >= 6 && b.spec.swapSides === false && b.results.every(x => x.sideOfTeam.join() === '0,1' && x.rosters.every(ro => V(ro, 1000).ok)) && b.summary.a === b.summary.team0 && b.summary.b === b.summary.team1) || 'bad AI batch';
       });
       t('batch accepts a function for a side: (seed, match) -> roster', () => { let calls = 0; const b = RN.batch({ mapId: 'open_space', matches: 2, seed: 1, maxSeconds: 60, sides: [(s, i) => { calls++; return AI.buildFleet(s, 1000); }, FFa] }); return calls === 2 && b.results.length === 2; });
-      // Balance checks are not part of development (docs/ed/PLAN.md, test rules). Run them with BALANCE=1.
+      // Balance checks are not part of development (docs/TESTING.md). Run them with BALANCE=1.
       const balance = typeof process !== 'undefined' && process.env && process.env.BALANCE ? t : () => {};
       balance('AI against AI nearly always reaches a decision: at least 80% of 60 fights end within the hour (test fixture parts; was 90% before the Scout role, plan step S30)', () => {
         const b = RN.batch({ mapId: 'open_space', budget: 1000, matches: 60, seed: 21, maxSeconds: 3600, sides: ['ai', 'ai'] }); return b.summary.timeouts <= 12 || b.summary.timeouts + ' timeouts';
@@ -2036,10 +2372,43 @@
             return (ok.status === 0 && /Firefly 60/.test(ok.stdout) && bad.status === 1 && /refused/.test(bad.stderr)) || ok.stderr + bad.stderr;
           });
         }
+        const lab = path.join(__dirname, '..', '..', '..', 'tools', 'role-lab.js');
+        if (fs.existsSync(lab)) {
+          // outcomes are read back from the tool itself, so tuning a number does not break these
+          const tmp = path.join(require('os').tmpdir(), 'sts-lab-' + process.pid + '.situation.json');
+          const doc = (situation, extra) => Object.assign({ format: 'sts-role-situations', version: 1, role: 'frontline',
+            situations: [Object.assign({ name: 's', craft: { equipment: ['c1_cannon'] }, ships: [{ id: 'e1', side: 'enemy', at: [700, 0] }] }, situation)] }, extra);
+          const run = (d, args = []) => { fs.writeFileSync(tmp, JSON.stringify(d)); const r = cp.spawnSync(process.execPath, [lab, tmp].concat(args), { encoding: 'utf8' }); fs.unlinkSync(tmp); return r; };
+          const said = r => r.stdout + r.stderr;
+          t('role-lab: a met expectation exits 0, an unmet one 1, and both are reported', () => {
+            const a = run(doc({ expect: [{ goal: 'engage', above: -100000 }] })), b = run(doc({ expect: [{ goal: 'engage', above: 100000 }] }));
+            return (a.status === 0 && /PASS  goal engage/.test(a.stdout) && b.status === 1 && /FAIL  goal engage/.test(b.stdout)) || said(a) + said(b);
+          });
+          t('role-lab: tasks of a losing goal are not scored; the expectation fails and says why', () => {
+            const r = run(doc({ ships: [], expect: [{ task: 'fallBack', above: 0 }] }));
+            return (r.status === 1 && /not scored/.test(r.stdout)) || said(r);
+          });
+          t('role-lab: the same file and seed give the same output', () => { const a = run(doc({}), ['--runs', '3']), b = run(doc({}), ['--runs', '3']); return (a.status === 0 && a.stdout.replace(/== .*/, '') === b.stdout.replace(/== .*/, '')) || said(a); });
+          t('role-lab: a variant removes a ship and changes a stat', () => {
+            const r = run(doc({ variants: [{ name: 'alone', without: ['e1'], craft: { stats: { caution: 2 } } }] }));
+            return (r.status === 0 && /s \/ alone/.test(r.stdout) && /2 situations/.test(r.stdout)) || said(r);
+          });
+          t('role-lab: a typing mistake or an unknown id is refused with exit code 2', () => {
+            const a = run(doc({ shps: [] })), b = run(doc({ expect: [{ goal: 'nothing', above: 0 }] })), c = run(doc({}, { role: 'nobody' }));
+            return (a.status === 2 && /unknown field "shps"/.test(a.stderr) && b.status === 2 && /no goal nothing/.test(b.stderr) && c.status === 2 && /nobody/.test(c.stderr)) || said(a) + said(b) + said(c);
+          });
+          t('role-lab: a role file is loaded from roleFile', () => {
+            const file = path.join(require('os').tmpdir(), 'sts-lab-role-' + process.pid + '.json');
+            fs.writeFileSync(file, JSON.stringify(STS.mind.library.copy('frontline', 'labCopy', 'Lab copy')));
+            const r = run(doc({}, { role: 'labCopy', roleFile: file }));
+            fs.unlinkSync(file);
+            return (r.status === 0 && /role labCopy/.test(r.stdout)) || said(r);
+          });
+        }
       }
     }
 
-    // ---------------------------------------------------------------- step 16: error guard, quality governor, release hygiene
+    // ---------------------------------------------------------------- Error guard, quality governor, release hygiene
     g('16 Error guard');
     { const G = STS.guard;
       t('describe: an Error gives its message, a named error its name too', () => G.describe(new Error('boom')) === 'boom' && G.describe(new TypeError('bad')) === 'TypeError: bad' || 'bad');
@@ -2067,7 +2436,9 @@
       t('after a drop the new level is measured alone: the next drop needs a full warm-up and window again', () => { const gv = GV(); feed(gv, settle, want * 2); return (feed(gv, settle - 1, want * 2) === null && gv.level === 1 && feed(gv, 1, want * 2) === 2 && gv.level === 2) || gv.level; });
       t('the limit is slowFactor times the wanted interval: just under it is fine, just over drops', () => { const a = GV(), b = GV(); return (feed(a, settle, want * P.slowFactor * 0.98) === null && feed(b, settle, want * P.slowFactor * 1.02) === 1) || 'bad'; });
       t('it follows the frame rate cap: 40 ms frames are fine for a 30 fps cap and too slow for a 60 fps cap', () => { const a = GV(), b = GV(); return (feed(a, settle, 40, 1000 / 30) === null && feed(b, settle, 40, 1000 / 60) === 1) || 'bad'; });
-      t('stalls longer than spikeMs (a tab switch) are not counted', () => { const gv = GV(); return (feed(gv, settle * 3, P.spikeMs + 1) === null && gv.level === 0) || gv.level; });
+      t('stalls longer than spikeMs (a tab switch) are not counted', () => { const gv = GV(); for (let i = 0; i < settle; i++) { feed(gv, P.stallFrames - 1, P.spikeMs + 1); feed(gv, 1, want); } return gv.level === 0 || gv.level; });
+      t('stallFrames long frames in a row drop one level at once, and as many again the next', () => { const gv = GV(); const ms = P.spikeMs + 1; return (feed(gv, P.stallFrames - 1, ms) === null && feed(gv, 1, ms) === 1 && feed(gv, P.stallFrames - 1, ms) === null && feed(gv, 1, ms) === 2) || gv.level; });
+      t('long frames stop at the lowest level and leave a pinned one alone', () => { const a = GV(), b = GV(); feed(a, P.stallFrames * 9, P.spikeMs + 1); b.setMode(1); feed(b, P.stallFrames * 3, P.spikeMs + 1); return (a.level === P.levels.length - 1 && b.level === 1) || [a.level, b.level]; });
       t('it stops at the lowest level', () => { const gv = GV(); feed(gv, settle * (P.levels.length + 3), 500 > P.spikeMs ? P.spikeMs - 1 : 500); return gv.level === P.levels.length - 1 || gv.level; });
       t('a pinned level is never changed by the governor; auto starts again from level 0; a bad level changes nothing', () => {
         const gv = GV(); gv.setMode(2); const pinned = feed(gv, settle * 3, 200) === null && gv.level === 2 && gv.mode === 2;
@@ -2085,7 +2456,7 @@
       const walk = d => fs.readdirSync(path.join(site, d), { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
       t('every script that index.html names exists', () => { const miss = srcs(read('index.html')).filter(f => !fs.existsSync(path.join(site, f))); return miss.length === 0 || 'missing: ' + miss.join(', '); });
       t('every script of the game is loaded by index.html (only the tests and the headless runner are left out)', () => {
-        const used = new Set(srcs(read('index.html'))), left = walk('js').filter(f => !used.has(f) && f !== 'js/tests/tests.js' && f !== 'js/tests/ed-tests.js' && f !== 'js/sim/runner.js');
+        const used = new Set(srcs(read('index.html'))), left = walk('js').filter(f => !used.has(f) && f !== 'js/tests/tests.js' && f !== 'js/tests/ed-tests.js' && f !== 'js/tests/projectile-tests.js' && f !== 'js/sim/runner.js');
         return left.length === 0 || 'not loaded: ' + left.join(', ');
       });
       t('the error guard is the first script and main.js the last', () => { const l = srcs(read('index.html')); return (l[0] === 'js/core/guard.js' && l[l.length - 1] === 'js/main.js') || l[0] + ' ... ' + l[l.length - 1]; });
@@ -2096,7 +2467,7 @@
     // Spec notes: the spec contradicts itself here. These are findings, not failures; they stay visible so we decide on them.
     g('Spec notes (open findings)');
     const note = (name, text) => results.push({ group, ok: true, note: true, name, detail: text });
-    // (The former 8.10.6 finding, 65 damage on 40 remaining integrity, no longer exists: hull integrity is static, see 8.10 in revision 2.)
+    // (The former 8.10.6 finding, 65 damage on 40 remaining integrity, no longer exists: hull integrity is static, see 8.10.)
     const moleExample = r.validateCraft({ hull: 'mole', equipment: ['medium_cannon', 'medium_shield'] });
     note('6.3 Mole example does not fit', 'Medium Cannon (2) + Medium Shield (3) = ' + moleExample.slotsUsed + ' slots; the Mole has 4. The 300 point example cannot be built.');
     note('Prices (plan step S04)', 'Hulls and parts cost their listed price (DECISIONS D8 / D9); the spec 6.2 targets of 1,200 points no longer apply. Balance is measured in plan step S48.');
@@ -2112,6 +2483,18 @@
       check('log ignores unknown events', STS.sim.logLine({ type: 'AimStarted' }) === null);
     }
     productData();
+    g('Weapon codes');
+    {
+      const code = STS.rules.weaponCode, w = (id, name) => ({ id, name });
+      const set = { a: w('a', 'C1 Small Cannon'), b: w('b', 'C2 Small Cannon'), c: w('c', 'C1 Siege Cannon'), d: w('d', 'C2 Siege Cannon') };
+      t('a weapon code is the class, a dash and the first letter of the subclass', () => eq([code(set.a, set), code(set.b, set)].join(), 'C1-S,C2-S'));
+      t('a later subclass with a taken letter takes more letters, in lower case, in every class', () => eq([code(set.c, set), code(set.d, set)].join(), 'C1-Si,C2-Si'));
+  t('every weapon of the game has a charge time and a charge rate of 0 or more', () => Object.values(STS.data.weapons).every(d => d.chargeTime >= 0 && d.chargeRate >= 0) || 'missing');
+      t('every weapon of the game has a code, and no two share one', () => {
+        const all = Object.values(STS.data.weapons), codes = all.map(x => code(x, STS.data.weapons));
+        return codes.every(c => /^C\d+-[A-Z][a-z]*$/.test(c)) && new Set(codes).size === all.length || codes.join(', ');
+      });
+    }
     for (const f of (STS.tests.extra || [])) f({ g, t, near, eq, record });
     return results.slice();
   }

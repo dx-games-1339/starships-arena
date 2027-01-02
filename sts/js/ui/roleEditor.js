@@ -1,4 +1,4 @@
-/* Role constants editor (S32): a dialog built only from STS.fleet.roleView (that is, from STS.mind.schema), so new roles and numbers appear by themselves.
+/* Role constants editor: a dialog built only from STS.fleet.roleView (that is, from STS.mind.schema), so new roles and numbers appear by themselves.
    STS.ui.roleEditor({ title, get: () => config, set(config), fleet?: { list: () => [{ config }], replace(list) }, onClose? }) */
 (function () {
   'use strict';
